@@ -48,7 +48,7 @@ private:
 
 public:
     // initialise the QuadTree
-    QuadTree(AABB boundary) : boundary(boundary) {
+    QuadTree(AABB b) : boundary(b) {
         points.reserve(CAPACITY); // pre-allocates memory for the vector (enough for 4 elements)
     }
 

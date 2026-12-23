@@ -68,10 +68,10 @@ struct Box : public Shape { // inheritance
         Vector2D u1 = axes[1] * halfExtents.y; // top extent displacement
 
         return {
-            centre - u0 - u1, // Bottom-left
-            centre + u0 - u1, // Bottom-right
-            centre + u0 + u1, // Top-right
-            centre - u0 + u1  // Top-left
+            centre - (u0 + u1), // Bottom-left
+            centre + (u0 - u1), // Bottom-right
+            centre + (u0 + u1), // Top-right
+            centre - (u0 - u1)  // Top-left
         };
     }
 };
@@ -123,7 +123,7 @@ private:
     // divisions are more costly/slower than multiplications
 
 public:
-    RigidBody(float x, float y, float objectMass, std::unique_ptr<Shape> objectShape, Color objectColor)
+    RigidBody(float x, float y, float objectMass, std::unique_ptr<Shape> objectShape)
         : position{x, y},
           velocity{0.0f, 0.0f},
           angle(0.0f),
@@ -131,7 +131,6 @@ public:
           totalForce{0.0f, 0.0f},
           mass(objectMass),
           inverseMass(objectMass > 0.0f ? 1.0f / objectMass : 0.0f),
-          color(objectColor),
           shape(std::move(objectShape)) 
           {
             // calculate within the square brackets because it requires more complex calculations and using calculated values (inertia for inverse inertia)
@@ -149,21 +148,20 @@ public:
     const float getVelocityY() const { return velocity.y; }
     const Vector2D getVelocity() const { return velocity; }
 
-    const float getAngularVel() const { return angular_velocity; }
-
     const float getMass() const { return mass; }
     const float getInverseMass() const { return inverseMass; }
 
     const float getInertia() const { return inertia; }
     const float getInverseInertia() const { return inverseInertia; }
 
-    const Color getColor() const { return color; }
-
     void setVelocityX(float new_vel) { velocity.x = new_vel; }
     void setVelocityY(float new_vel) { velocity.y = new_vel; }
     void setVelocity(Vector2D new_vel) { velocity = new_vel; }
     void resetVelocity() { velocity = (Vector2D){0.0f, 0.0f}; }
 
+    float getAngle() { return angle;}
+
+    const float getAngularVel() const { return angular_velocity; }
     void setAngularVel(float new_ang_vel) { angular_velocity = new_ang_vel; }
     void resetAngularVel() { angular_velocity = 0.0f; }
 

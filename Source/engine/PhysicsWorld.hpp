@@ -19,8 +19,8 @@ public:
     ~PhysicsWorld() = default;
 
     // Game management
-    RigidBody* CreateCircle(Vector2D position, float radius, float mass);
-    RigidBody* CreateBox(Vector2D position, float width, float height, float mass, float angle);
+    RigidBody* CreateCircle(Vector2D position, Vector2D vel, float radius, float mass);
+    RigidBody* CreateBox(Vector2D position, Vector2D vel, float width, float height, float mass, float angle);
 
     void DestroyBody(RigidBody* body);
     void Clear();

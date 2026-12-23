@@ -5,8 +5,6 @@
 #include <algorithm>
 
 
-Collision::Collision() {};
-
 Vector2D Collision::CalculateVrel(const RigidBody& a, const RigidBody& b) {
     Vector2D va = a.getVelocity();
     Vector2D vb = b.getVelocity();
@@ -31,7 +29,7 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b) {
     float square_dist = dot(delta, delta);
     float dist = std::sqrt(square_dist);
 
-    if (square_dist >= squaring(total_radius) || square_dist == 0.0f) return;
+    if (square_dist >= Vector2D::squaring(total_radius) || square_dist == 0.0f) return;
 
     Vector2D va = a.getVelocity();
     Vector2D vb = b.getVelocity();
@@ -107,8 +105,8 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat) {
     Vector2D rb = p - b.getPosition();
 
     // Calculating jasper's level of gayness (adding up angular velocity)
-    Vector2D v_ra = a.getVelocity() + cross(ra, a.getAngularVel()); 
-    Vector2D v_rb = b.getVelocity() + cross(rb, b.getAngularVel());
+    Vector2D v_ra = cross(ra, a.getAngularVel()) + a.getVelocity(); 
+    Vector2D v_rb = cross(rb, b.getAngularVel()) + b.getVelocity();
     Vector2D vrel = v_ra - v_rb;
 
     float projected_speed = dot(vrel, sat.normal);
@@ -125,7 +123,7 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat) {
     // w changes the contact point's velocity via cross(r, w) -> so the cross product feeds into itself (increase in angular velocity leads to higher point velocity)
     // change in v_point = cross(r, w) -> done to find the actual change in velocity (not just rotation) of the point
     // This is because v = w x r
-    float inverseMassSum = totalInverseMass + squaring(ra_cross_normal) * a.getInverseInertia() + squaring(rb_cross_normal) * b.getInverseInertia();
+    float inverseMassSum = totalInverseMass + Vector2D::squaring(ra_cross_normal) * a.getInverseInertia() + squaring(rb_cross_normal) * b.getInverseInertia();
 
     if (inverseMassSum <= 0.0001f) return; // prevents Zero Division Error
 
@@ -243,23 +241,11 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b) {
         correction = normal * ((penetration / totalInverseMass) * percentage_change);
 
         // the heavier object will be displaced less (more inertia)
-        a.setPosition(a.getPosition() - correction * a.getInverseMass()); // a moves in +ve direction -> correction is in the opposite (-ve) direction
-        b.setPosition(b.getPosition() + correction * b.getInverseMass());
+        a.setPosition((Vector2D)a.getPosition() - correction * a.getInverseMass()); // a moves in +ve direction -> correction is in the opposite (-ve) direction
+        b.setPosition((Vector2D)b.getPosition() + correction * b.getInverseMass());
     }
 }
 
-void Collision::ResolveAllCollisions(std::vector<std::shared_ptr<RigidBody>>& bodies) {
-    int count = bodies.size();
-
-    for (int i = 0; i < count; ++i) {
-        for (int j = i + 1; j < count; ++j) { // starts at i to skip the collisions between repeating pairs of bodies
-            RigidBody& a = *bodies[i];
-            RigidBody& b = *bodies[j];
-
-            
-        }
-    }
-}
 
 void Collision::ResolvePair(RigidBody& a, RigidBody& b) {
     if (&a == &b) return;

@@ -1,8 +1,6 @@
 #include "QuadTree.hpp"
 
 
-QuadTree::QuadTree(AABB boundary) : boundary(boundary) {};
-
 // Insert the point inside a box to its most appropriate child 
 // (where the point lies)
 bool QuadTree::insertToChildren(const Point& p) {

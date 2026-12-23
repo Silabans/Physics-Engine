@@ -1,6 +1,5 @@
 #pragma once
 #include "PhysicsWorld.hpp"
-#include <raylib.h>
 
 // State Machine for the Drag-and-Launch mechanics of the slingshot
 enum class SlingshotState {
@@ -26,7 +25,7 @@ private:
     float cooldownTimer;
 
 public:
-    Slingshot(Vector2D anchor_pos, float max_radius = 80.0f, float dforce_scalar);
+    Slingshot(Vector2D anchor_pos, float dforce_scalar, float max_radius = 80.0f);
 
     SlingshotState GetState() { return state; }
 

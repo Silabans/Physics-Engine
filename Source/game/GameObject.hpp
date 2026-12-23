@@ -1,12 +1,13 @@
 #pragma once
-#include "PhysicsWorld.hpp"
 #include "rigidbody.hpp"
-#include <raylib.h>
+#include "raylib.h"
 
 
 struct GameObject {
     RigidBody* body;
     Color color;
+    float health;
 
-    GameObject(Rigidbody* b, Color c) : body(b), color(c) {}
-};
+    GameObject(RigidBody* b, Color c, float hp) 
+        : body(b), color(c), health(hp) {}
+}; 

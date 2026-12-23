@@ -1,30 +1,50 @@
 #pragma once
 #include "GameObject.hpp"
-#include "rendering.hpp"
+#include "raylib.h"
 #include "QuadTree.hpp"
 #include "Slingshot.hpp"
 
 
 class Game {
 private:
-    PhysicsWorld world;
-    QuadTree qt;
-    Slingshot slingshot;
-    std::vector<GameObject> objects;
+    std::vector<GameObject> birds;  // projectiles
+    std::vector<GameObject> pigs;   // targets
+    std::vector<GameObject> structures; // intact blocks
+    std::vector<GameObject> debris; // broken blocks
 
     bool isRunning = true;
+
+    GameObject* activeBird = nullptr;
     int remainingBirds = 3;
 
 public:
     Game();
 
+    Color colors[7] = {RED, BLUE, YELLOW, GREEN, WHITE, PURPLE, ORANGE};
+    PhysicsWorld world;
+    QuadTree qt;
+    Slingshot slingshot;
+
     void Update(float dt);
     void Draw();
 
     void DrawGround();
-    void DrawObjects();
+    void DrawEntities();
+    void DrawStructures();
 
-    void SpawnBirds();
-    void SpawnPigs();
-    void CheckWinStatus();
+    void SpawnBird();
+    void RemoveBird(GameObject* bird);
+
+    void SpawnPig(Vector2D pos);
+    void RemovePig(GameObject* pig);
+
+    void SpawnDebris(Vector2D pos, float h, float w, Color color);
+    void RemoveDebris(GameObject* debris);
+
+    void SpawnStructures(Vector2D pos, float h, float w, Color color);
+    void RemoveStrucures(GameObject* structures);
+
+    void ScanAndRemove();
+
+    bool CheckWinStatus();
 };

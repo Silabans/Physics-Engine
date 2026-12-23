@@ -12,10 +12,12 @@ struct Vector2D {
     }
 
     // Math operations
-    inline Vector2D operator+(const Vector2D& a) { return {x + a.x, y + a.y}; }
-    inline Vector2D operator-(const Vector2D& a) { return {x - a.x, y - a.y}; }
-    inline Vector2D operator*(float scalar) { return {scalar * x, scalar * y}; }
-    inline Vector2D operator/(float scalar) { float inv = 1.0f / scalar; return {x * inv, y * inv}; }
+    inline Vector2D operator+(const Vector2D& a) const { return {x + a.x, y + a.y}; }
+    inline Vector2D operator-(const Vector2D& a) const { return {x - a.x, y - a.y}; }
+    inline Vector2D operator*(const Vector2D& a) const { return {x * a.x, y * a.y}; }
+    inline Vector2D operator/(const Vector2D& a) const { return {x / a.x, y / a.y}; }
+    inline Vector2D operator*(float scalar) const { return {scalar * x, scalar * y}; }
+    inline Vector2D operator/(float scalar) const { float inv = 1.0f / scalar; return {x * inv, y * inv}; }
     inline Vector2D& operator+=(const Vector2D& a) { x += a.x; y += a.y; return *this; } // inplace addition (returns the given argument)
     inline Vector2D& operator-=(const Vector2D& a) { x -= a.x; y -= a.y; return *this; } // inplace addition (returns the given argument)
 

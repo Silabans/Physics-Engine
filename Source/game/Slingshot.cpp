@@ -1,4 +1,5 @@
 #include "Slingshot.hpp"
+#include "raylib.h"
 #include <cmath>
 
 
@@ -49,7 +50,7 @@ void Slingshot::Update(PhysicsWorld& world, float dt) {
 
                 float birdRadius = 15.0f;
                 float birdMass = 3.0f;
-                activeBirdBody = world.CreateCircle(birdPos, birdRadius, birdMass);
+                activeBirdBody = world.CreateCircle(birdPos, {0.0f, 0.0f},birdRadius, birdMass);
 
                 activeBirdBody->setVelocity(launchVel);
 

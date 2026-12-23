@@ -1,0 +1,10 @@
+# Build directories (CMake FetchContent dumps raylib/GLFW sources here)
+build/
+build_wasm/
+
+# IDE / editor
+.vscode/
+
+# OS junk
+Thumbs.db
+.DS_Store
