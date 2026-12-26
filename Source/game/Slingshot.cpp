@@ -4,7 +4,8 @@
 
 
 // Slingshot attribute initialization
-Slingshot::Slingshot(Vector2D anchor_pos, float max_radius, float force_scalar)
+// (parameter order matches Slingshot.hpp: anchor, force_scalar, max_radius)
+Slingshot::Slingshot(Vector2D anchor_pos, float force_scalar, float max_radius)
     : anchor(anchor_pos),
     startRadius(30.0f),
     maxRadius(max_radius),
@@ -65,6 +66,11 @@ void Slingshot::Update(PhysicsWorld& world, float dt) {
 
             bool birdStopped = false;
             if (activeBirdBody) {
+                if (activeBirdBody->isMarkedForDestruction()) {
+                    // bird was culled/destroyed by the game layer -> end the turn early
+                    // (the body is still alive here; PhysicsWorld only purges at the end of Step)
+                    birdStopped = true;
+                }
                 Vector2D vel = activeBirdBody->getVelocity();
                 float speedSquared = vel.x * vel.x + vel.y * vel.y;
                 if (speedSquared < 10.0f && cooldownTimer > 1.5f) {

@@ -1,6 +1,6 @@
 #include "PhysicsWorld.hpp"
 #include "Collision.hpp"
-#include "QuadTree.hpp"
+#include <algorithm>
 
 PhysicsWorld::PhysicsWorld(Vector2D gravity) : m_gravity(gravity) {}
 
@@ -17,50 +17,71 @@ RigidBody* PhysicsWorld::CreateBox(Vector2D position, Vector2D vel, float width,
 RigidBody* PhysicsWorld::CreateCircle(Vector2D position, Vector2D vel, float radius, float mass) {
     auto shape = std::make_unique<Circle>(radius);
     auto body = std::make_unique<RigidBody>(position.x, position.y, mass, std::move(shape));
-    body->setVelocity(vel)
+    body->setVelocity(vel);
 
     RigidBody* rawPtr = body.get();
     m_bodies.push_back(std::move(body));
     return rawPtr;
 }
 
+// Flags a body for destruction; it is actually erased at the end of the next Step.
+// This keeps the raw pointers held by the game layer (GameObject::body) valid while a step runs,
+// and guarantees no dangling pointer can be dereferenced by an in-progress collision resolution.
+void PhysicsWorld::DestroyBody(RigidBody* body) {
+    if (body != nullptr) body->markForDestruction();
+}
+
+void PhysicsWorld::Clear() {
+    m_bodies.clear();
+}
+
+// Erases every body flagged with markForDestruction
+void PhysicsWorld::PurgeMarkedBodies() {
+    m_bodies.erase(
+        std::remove_if(m_bodies.begin(), m_bodies.end(),
+            [](const std::shared_ptr<RigidBody>& body) { return body->isMarkedForDestruction(); }),
+        m_bodies.end()
+    );
+}
+
 void PhysicsWorld::Step(float dt, int fps) {
+    // apply gravity as an external force on every dynamic body
     for (auto& body : m_bodies) {
         if (body->getInverseMass() > 0.0f) {
             body->add_forces(m_gravity * body->getMass());
         }
     }
 
-    AABB worldBounds{400.0f, 300.0f, 400.0f, 300.0f};
-    QuadTree tree(worldBounds);
-
-    // insert all bodies to the tree
-    for (auto& body : m_bodies) {
-        tree.insert(Point{ body->getPositionX(), body->getPositionY(), body.get()});
-    }
-
+    // Pairwise collision resolution.
+    // Brute force with a bounding-radius early-out: correct for MVP body counts (< 100) and,
+    // unlike the point-based QuadTree query used previously, it cannot miss long bodies.
+    // (A QuadTree storing AABBs instead of points can replace this once body counts grow.)
+    const int count = static_cast<int>(m_bodies.size());
     for (int iter = 0; iter < m_impulseIterations; ++iter) {
-        for (auto& body : m_bodies) {
-            float searchRadius = 100.0f;
-            AABB searchRange{ body->getPositionX(), body->getPositionY(), searchRadius, searchRadius };
+        for (int i = 0; i < count; ++i) {
+            for (int j = i + 1; j < count; ++j) {
+                RigidBody& a = *m_bodies[i];
+                RigidBody& b = *m_bodies[j];
 
-            std::vector<Point> nearbyPoints;
-            tree.query(searchRange, nearbyPoints); // push all nearby bodies to nearbyPoints
+                if (a.isMarkedForDestruction() || b.isMarkedForDestruction()) continue;
 
-            for (auto& point : nearbyPoints) {
-                // Compare the memory address of the current body to a nearby one.
-                // This ensures the pair is resolved once only (A + B only, not B + A)
-                // to prevent redundancies
-                if (body.get() > point.body) {
-                    Collision::ResolvePair(*body, *point.body);
-                }
+                // cheap early-out: skip pairs whose bounding circles cannot possibly touch
+                Vector2D delta = a.getPosition() - b.getPosition();
+                float boundSum = a.getBoundingRadius() + b.getBoundingRadius();
+                if (dot(delta, delta) > Vector2D::squaring(boundSum)) continue;
+
+                Collision::ResolvePair(a, b);
             }
         }
     }
 
+    // integrate forces into velocities, then velocities into positions
     for (auto& body : m_bodies) {
         body->calculate_velocity(dt);
         body->integrate_pos(dt, fps);
         body->reset_forces();
     }
+
+    // bodies flagged for destruction are removed only after the step is fully resolved
+    PurgeMarkedBodies();
 }

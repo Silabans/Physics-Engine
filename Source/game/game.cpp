@@ -1,29 +1,34 @@
+#include <algorithm>
 #include <cstddef>
+#include <memory>
 #include "game.hpp"
 #include "PhysicsWorld.hpp"
 
 
-Game::Game() {
-    world = PhysicsWorld({0.0f, 900.0f});
-    qt = QuadTree((AABB){400.0f, 300.0f, 400.0f, 300.0f});
-    slingshot = Slingshot({100.0f, 400.0f}, 80.0f, 0.15f);
-}
-
+// Member-initializer list is required: PhysicsWorld, QuadTree and Slingshot have no default constructor
+Game::Game()
+    : world({0.0f, 900.0f}),
+      qt({400.0f, 300.0f, 400.0f, 300.0f}), // covers the whole 800x600 screen
+      slingshot({100.0f, 400.0f}, 10.0f, 80.0f) {} // (anchor, force_scalar, max_radius)
 
 
 void Game::Update(float dt) {
     if (!isRunning) return;
 
+    // cull escaped bodies BEFORE the slingshot/physics run, so destruction flags are
+    // set while every raw pointer (e.g. the slingshot's active bird) is still valid
+    ScanAndRemove();
+
     slingshot.Update(world, dt);
     world.Step(dt, 120);
 
     //CleanupDeadBirds();
-    CheckWinStatus();
 }
 
 
 void Game::DrawGround() {
-    DrawRectangle((int)(400.0f), (int)(100.0f), 800.0f, 100.0f, DARKGRAY);
+    // matches the static ground body created in main (centre (400,500), 800x40)
+    DrawRectangle(0.0f, 480.0f, 800.0f, 120.0f, DARKGRAY);
 }
 
 void Game::DrawStructures() {
@@ -99,53 +104,95 @@ void Game::SpawnBird() {
 
 
 void Game::SpawnPig(Vector2D pos) {
-    auto pigShape = std::make_unique<Circle>(30.0f);
-    auto pigBody = std::make_unique<RigidBody>(
-        pos.x, pos.y, 1.0f, std::move(pigShape), GREEN
-    );
-    pigBody->setVelocity({0.0f, 0.0f});
-
     float radius = 15.0f;
+
+    RigidBody* pig = world.CreateCircle({pos.x, pos.y}, {0.0f, 0.0f}, radius, 1.0f);
+    pig->setRestitution(0.3f);
+    pig->setFriction(0.5f);
+
+    pigsSpawned = true;
+
     float hp = radius;
-    
-    RigidBody* pig = world.CreateCircle({pigBody->getPositionX(), pigBody->getPositionY()}, radius, 1.0f);;
     pigs.push_back(GameObject(pig, GREEN, hp));
+}
+
+// Generic erase helper: the physics body is destroyed through the world (deferred),
+// while the GameObject wrapper is dropped immediately
+static void RemoveGameObjectAt(std::vector<GameObject>& list, GameObject* object) {
+    // Do a safety check to see whether the pointer points inside the vector
+    if (object >= list.data() && object < list.data() + list.size()) {
+        // Find the index of the object and erase it
+        std::ptrdiff_t index = object - list.data();
+        list.erase(list.begin() + index);
+    }
 }
 
 // A pig will be removed the moment its HP is zero
 void Game::RemovePig(GameObject* pig) {
-    // Do a safety check to see whether the pointer points inside the vector
-    if (pig >= pigs.data() && pig < pigs.data() + pigs.size()) {
-        // Find the index of the object and erase it
-        std::ptrdiff_t index = pig - pigs.data();
-        pigs.erase(pigs.begin() + index);
-    }
+    RemoveGameObjectAt(pigs, pig);
+}
+
+void Game::RemoveBird(GameObject* bird) {
+    RemoveGameObjectAt(birds, bird);
+}
+
+void Game::RemoveDebris(GameObject* debrisPiece) {
+    RemoveGameObjectAt(debris, debrisPiece);
+}
+
+void Game::RemoveStructures(GameObject* structure) {
+    RemoveGameObjectAt(structures, structure);
 }
 
 
 void Game::SpawnStructures(Vector2D pos, float h, float w, Color color) {
-    object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, 0.04f * h * w, shape, BROWN);
-    structures.push_back(GameObject(object, object->colour));
+    // density-scaled mass keeps thick blocks heavier than thin ones
+    RigidBody* object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, w, h, 0.012f * w * h, 0.0f);
+    object->setRestitution(0.1f); // wood barely bounces
+    object->setFriction(0.5f);
+
+    float hp = w * h * 0.1f;
+    structures.push_back(GameObject(object, color, hp));
 }
 
-void Game::SpawnDebris(Vector2D pos, float h, float w) {
-    // Figure out how to transfer momentum from
-    // unbroken structures to its broken constituents (the debris)
-    Vector2D vel;
-    object = world.CreateBox({pos.x, pos.y}, vel, 0.04f * h * w, shape, BROWN);
-    debris.push_back(GameObject(object, object->colour));
+void Game::SpawnDebris(Vector2D pos, float h, float w, Color color) {
+    // TODO: transfer momentum from the unbroken structure to its broken constituents
+    RigidBody* object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, w, h, 0.012f * w * h, 0.0f);
+    object->setRestitution(0.1f);
+    object->setFriction(0.5f);
+
+    debris.push_back(GameObject(object, color, w * h * 0.1f));
 }
 
-// Loop through every structure and entity and delete them if their HP reaches zero
+// Cull every body that escaped the level bounds so destroyed bodies cannot accumulate forever
 void Game::ScanAndRemove() {
+    auto outOfBounds = [](const GameObject& object) {
+        Vector2D pos = object.body->getPosition();
+        return pos.y > 900.0f || pos.x < -500.0f || pos.x > 1300.0f;
+    };
 
+    auto cull = [&](std::vector<GameObject>& list) {
+        list.erase(
+            std::remove_if(list.begin(), list.end(), [&](const GameObject& object) {
+                if (outOfBounds(object)) {
+                    world.DestroyBody(object.body); // actual removal is deferred to the end of Step
+                    return true;
+                }
+                return false;
+            }),
+            list.end()
+        );
+    };
+
+    cull(birds);
+    cull(pigs);
+    cull(structures);
+    cull(debris);
 }
 
 
 bool Game::CheckWinStatus() {
-    if (birds.size() == 0 && pigs.size() != 0) {
-        return false;
-    } else if (pigs.size() == 0) {
-        return true;
-    }
+    // MVP: the level is won once at least one pig has spawned and every pig is gone.
+    // (A proper lose state arrives with the Phase 2 bird-lifecycle work.)
+    return pigsSpawned && pigs.empty();
 }

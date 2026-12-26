@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include "GameObject.hpp"
 #include "raylib.h"
 #include "QuadTree.hpp"
@@ -16,6 +17,7 @@ private:
 
     GameObject* activeBird = nullptr;
     int remainingBirds = 3;
+    bool pigsSpawned = false; // CheckWinStatus only counts as "won" once pigs actually exist
 
 public:
     Game();
@@ -42,7 +44,7 @@ public:
     void RemoveDebris(GameObject* debris);
 
     void SpawnStructures(Vector2D pos, float h, float w, Color color);
-    void RemoveStrucures(GameObject* structures);
+    void RemoveStructures(GameObject* structure);
 
     void ScanAndRemove();
 

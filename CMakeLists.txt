@@ -45,41 +45,9 @@ foreach(folder ${PROJECT_FOLDERS})
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${folder}")
 endforeach()
 
-# Create a main.cpp file with a simple raylib example if it doesn't exist
-set(MAIN_CPP_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Source/main.cpp")
-
-if(NOT EXISTS "${MAIN_CPP_PATH}")
-    file(WRITE "${MAIN_CPP_PATH}"
-"#include \"raylib.h\"
-
-int main()
-{
-    const int screenWidth = 800;
-    const int screenHeight = 600;
-
-    InitWindow(screenWidth, screenHeight, \"Raylib 6.0 Setup\");
-
-    SetTargetFPS(60);
-
-    while (!WindowShouldClose())
-    {
-        BeginDrawing();
-
-        ClearBackground(BLACK);
-
-        DrawText(\"Raylib is working!\", 20, 20, 24, WHITE);
-
-        DrawCircle(screenWidth / 2, screenHeight / 2, 80, GREEN);
-
-        EndDrawing();
-    }
-
-    CloseWindow();
-
-    return 0;
-}
-")
-endif()
+# NOTE: The real entry point is Source/game/main.cpp.
+# The auto-generated "template main.cpp" writer that used to live here was removed,
+# because it recreated Source/main.cpp after deletion -> two main() symbols = link error.
 
 # Gather all source and header files
 file(GLOB_RECURSE SOURCE_FILES CONFIGURE_DEPENDS
@@ -121,9 +89,9 @@ set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT
 
 if(EMSCRIPTEN)
     set(PLATFORM "Web" CACHE STRING "Raylib platform")
-    
+
     # Force CMake to generate the .html launcher file alongside .js and .wasm
-    set_target_properties(${PROJECT_NAME_SAFE} PROPERTIES 
+    set_target_properties(${PROJECT_NAME_SAFE} PROPERTIES
         SUFFIX ".html"
         LINK_FLAGS "-s USE_GLFW=3 -s ASYNCIFY -s ALLOW_MEMORY_GROWTH=1"
     )

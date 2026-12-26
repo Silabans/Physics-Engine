@@ -11,8 +11,8 @@ private:
     Vector2D m_gravity{0.0f, 900.0f};
     int m_impulseIterations{10};
 
-    void ResolveCollisions();
-    void ApplyExternalForces();
+    // erases bodies flagged with markForDestruction (called at the end of Step)
+    void PurgeMarkedBodies();
 
 public:
     PhysicsWorld(Vector2D gravity = {0.0f, 900.0f});

@@ -1,3 +1,4 @@
+#pragma once
 #include <vector>
 #include <memory>
 #include "rigidbody.hpp"
@@ -57,6 +58,5 @@ public:
 
     bool insert(const Point& point);
 
-    #
     void query(const AABB& range, std::vector<Point>& found) const;
 };

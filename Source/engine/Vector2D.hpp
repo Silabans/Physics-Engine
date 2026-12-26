@@ -26,6 +26,7 @@ struct Vector2D {
 
 inline Vector2D normalized(Vector2D a) {
     float dist = std::sqrt(a.x * a.x + a.y * a.y);
+    if (dist < 0.0001f) return {0.0f, 0.0f}; // zero-length guard (prevents NaN propagation)
     return a / dist;
 }
 inline float dot(const Vector2D& a, const Vector2D& b) { return a.x * b.x + a.y * b.y; }

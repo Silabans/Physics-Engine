@@ -30,7 +30,7 @@ struct Circle : public Shape { // inheritance
 
     // formula is stored in the shape subclasses, while the actual value will be calculated and stored in the rigidbody instance
     float compute_inertia(float mass) const override {
-        return 0.5f * radius * mass * mass;
+        return 0.5f * mass * radius * radius; // I = 1/2 * m * r^2 (solid disc)
     }
 };
 
@@ -93,7 +93,7 @@ struct Projection {
 };
 
 // find max and min for boxes
-Projection find_max_min(const std::array<Vector2D, 4> verts, const Vector2D axis) {
+inline Projection find_max_min(const std::array<Vector2D, 4> verts, const Vector2D axis) {
     float max = dot(verts[0], axis);
     float min = max;
     
@@ -117,6 +117,15 @@ private:
     float mass;
     float inertia;
     float inverseInertia;
+    float boundRadius; // conservative radius from centre, used by the broad-phase early-out
+
+    // per-body material properties (read by the collision resolvers)
+    float restitution{0.3f};
+    float friction{0.4f};
+
+    // deferred destruction flag -> body is skipped by the solver and erased at the end of Step
+    bool markedForDestruction{false};
+
     std::unique_ptr<Shape> shape; // smart pointer => handles destruction automatically
     
     // the inverse is stored for calculating acceleration (a = F * 1/m)
@@ -136,12 +145,21 @@ public:
             // calculate within the square brackets because it requires more complex calculations and using calculated values (inertia for inverse inertia)
             inertia = shape->compute_inertia(mass);
             inverseInertia = inertia > 0.0f ? 1.0f / inertia : 0.0f;
+
+            // conservative bounding radius for the broad-phase early-out
+            if (shape->type == ShapeType::CIRCLE) {
+                boundRadius = static_cast<const Circle*>(shape.get())->radius;
+            }
+            else {
+                const Box* boxShape = static_cast<const Box*>(shape.get());
+                boundRadius = std::sqrt(Vector2D::squaring(boxShape->halfExtents.x) + Vector2D::squaring(boxShape->halfExtents.y));
+            }
           }
         
     const Shape* getShape() const { return shape.get(); } // gets the actual instance using the pointer
 
     const float getPositionX() const { return position.x; }
-    const float getPositionY() const { return position.y; }
+     const float getPositionY() const { return position.y; }
     const Vector2D getPosition() const { return position; } // returns the pair of x and y 
 
     const float getVelocityX() const { return velocity.x; }
@@ -154,12 +172,25 @@ public:
     const float getInertia() const { return inertia; }
     const float getInverseInertia() const { return inverseInertia; }
 
+    const float getBoundingRadius() const { return boundRadius; }
+
+    // material properties
+    const float getRestitution() const { return restitution; }
+    void setRestitution(float e) { restitution = e; }
+    const float getFriction() const { return friction; }
+    void setFriction(float mu) { friction = mu; }
+
+    // deferred destruction (actual removal handled by PhysicsWorld at the end of Step)
+    void markForDestruction() { markedForDestruction = true; }
+    const bool isMarkedForDestruction() const { return markedForDestruction; }
+
     void setVelocityX(float new_vel) { velocity.x = new_vel; }
     void setVelocityY(float new_vel) { velocity.y = new_vel; }
     void setVelocity(Vector2D new_vel) { velocity = new_vel; }
     void resetVelocity() { velocity = (Vector2D){0.0f, 0.0f}; }
 
-    float getAngle() { return angle;}
+    const float getAngle() const { return angle; }
+    void setAngle(float new_angle) { angle = new_angle; }
 
     const float getAngularVel() const { return angular_velocity; }
     void setAngularVel(float new_ang_vel) { angular_velocity = new_ang_vel; }
@@ -180,6 +211,15 @@ public:
         if (inverseMass == 0.0f) return;
 
         float floatFPS = static_cast<float>(FPS);
+
+        // clamp the speed so tunnelling / solver explosions cannot run away with the simulation
+        const float MAX_SPEED = 2500.0f; // px/s
+        float speedSq = velocity.x * velocity.x + velocity.y * velocity.y;
+        if (speedSq > Vector2D::squaring(MAX_SPEED)) {
+            float scale = MAX_SPEED / std::sqrt(speedSq);
+            velocity.x *= scale;
+            velocity.y *= scale;
+        }
 
         position.x += velocity.x * dt;
         position.y += velocity.y * dt;
@@ -239,7 +279,7 @@ struct SATresult {
     // This means that the boxes are translated along the axis where the overlap the least
 };
 
-SATresult check_box_collision(const RigidBody& a, const RigidBody& b) {
+inline SATresult check_box_collision(const RigidBody& a, const RigidBody& b) {
     const Box* box_a = static_cast<const Box*>(a.getShape());
     const Box* box_b = static_cast<const Box*>(b.getShape());
 
