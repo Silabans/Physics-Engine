@@ -17,7 +17,12 @@ private:
 
     GameObject* activeBird = nullptr;
     int remainingBirds = 3;
-    bool pigsSpawned = false; // CheckWinStatus only counts as "won" once pigs actually exist
+    bool pigsSpawned = false;
+
+    bool levelWon = false;
+    bool levelLost = false;
+
+    void ProcessDamage(); // applies damage from the world's collision events
 
 public:
     Game();
@@ -34,7 +39,8 @@ public:
     void DrawEntities();
     void DrawStructures();
 
-    void SpawnBird();
+    RigidBody* SpawnBird(Vector2D pos, Vector2D vel); // called by the Slingshot on launch
+    void RetireBird(RigidBody* bird);                 // called by the Slingshot when a turn ends
     void RemoveBird(GameObject* bird);
 
     void SpawnPig(Vector2D pos);
@@ -48,5 +54,10 @@ public:
 
     void ScanAndRemove();
 
-    bool CheckWinStatus();
+    void BuildLevel1();
+    void Reset(); // full level restart (bound to the R key)
+
+    bool IsLevelWon() const { return levelWon; }
+    bool IsLevelLost() const { return levelLost; }
+    int GetRemainingBirds() const { return remainingBirds; }
 };

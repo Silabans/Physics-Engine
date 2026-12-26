@@ -126,6 +126,17 @@ private:
     // deferred destruction flag -> body is skipped by the solver and erased at the end of Step
     bool markedForDestruction{false};
 
+    // simple sleep system: bodies at rest stop being simulated until hit hard enough.
+    // Without this, the per-step gravity noise keeps stacks creeping apart.
+    float restTimer{0.0f};
+    bool isSleeping{false};
+
+    static constexpr float WAKE_SPEED_SQ = 120.0f * 120.0f;  // impacts faster than this wake a sleeper
+    static constexpr float WAKE_ANGULAR = 0.5f;              // rad/s
+    static constexpr float SLEEP_SPEED_SQ = 6.0f * 6.0f;     // slower than this counts as "at rest"
+    static constexpr float SLEEP_ANGULAR = 0.05f;
+    static constexpr float SLEEP_DELAY = 0.6f;               // seconds of stillness before sleeping
+
     std::unique_ptr<Shape> shape; // smart pointer => handles destruction automatically
     
     // the inverse is stored for calculating acceleration (a = F * 1/m)
@@ -184,6 +195,10 @@ public:
     void markForDestruction() { markedForDestruction = true; }
     const bool isMarkedForDestruction() const { return markedForDestruction; }
 
+    // sleeping (rest) state
+    const bool getIsSleeping() const { return isSleeping; }
+    void wake() { isSleeping = false; restTimer = 0.0f; }
+
     void setVelocityX(float new_vel) { velocity.x = new_vel; }
     void setVelocityY(float new_vel) { velocity.y = new_vel; }
     void setVelocity(Vector2D new_vel) { velocity = new_vel; }
@@ -210,6 +225,21 @@ public:
     void integrate_pos(float dt, int FPS) {
         if (inverseMass == 0.0f) return;
 
+        // --- sleeping: a body at rest is frozen until something hits it hard enough ---
+        if (isSleeping) {
+            float sleepingSpeedSq = Vector2D::squaring(velocity.x) + Vector2D::squaring(velocity.y);
+            // the solver writes velocities straight onto the body, so a large written
+            // velocity means something slammed into us -> wake up and carry on
+            if (sleepingSpeedSq > WAKE_SPEED_SQ || std::abs(angular_velocity) > WAKE_ANGULAR) {
+                wake();
+            }
+            else {
+                velocity = {0.0f, 0.0f}; // absorb gravity/rest noise while asleep
+                angular_velocity = 0.0f;
+                return;
+            }
+        }
+
         float floatFPS = static_cast<float>(FPS);
 
         // clamp the speed so tunnelling / solver explosions cannot run away with the simulation
@@ -225,19 +255,9 @@ public:
         position.y += velocity.y * dt;
         angle += getAngularVel() * dt;
 
-        float restThreshold = 5.0f;
-        float linearDamping = 0.99;
-        if (std::abs(getVelocityX()) > restThreshold) {
-            setVelocityX(getVelocityX() * std::pow(linearDamping, dt * floatFPS));
-        } else {
-            setVelocityX(0.0f);
-        }
-        if (std::abs(getVelocityY()) > restThreshold) {
-            setVelocityY(getVelocityY() * std::pow(linearDamping, dt * floatFPS));
-        } else {
-            setVelocityY(0.0f);
-        }
-
+        // NOTE: linear air drag was removed on purpose. Projectiles must fly purely
+        // ballistically so the slingshot's trajectory preview stays exact; resting is
+        // handled by friction, zero-restitution contacts and the sleep system instead.
         if (std::abs(getAngularVel()) > 0.1f) {
             float angularDamping = 0.98f; // light damping caused by friction -> to cause eventual stop in rotations
             setAngularVel(getAngularVel() * std::pow(angularDamping, dt * floatFPS));
@@ -245,11 +265,24 @@ public:
         else {
             setAngularVel(0.0f);
         }
-        
 
         if (shape->type == ShapeType::BOX) {
             static_cast<Box*>(shape.get())->angle = angle;
             // get() fetches the actual object (not just the pointer)
+        }
+
+        // --- rest detection: gradually fall asleep after a stretch of stillness ---
+        float restSpeedSq = Vector2D::squaring(velocity.x) + Vector2D::squaring(velocity.y);
+        if (restSpeedSq < SLEEP_SPEED_SQ && std::abs(getAngularVel()) < SLEEP_ANGULAR) {
+            restTimer += dt;
+            if (restTimer >= SLEEP_DELAY) {
+                isSleeping = true;
+                velocity = {0.0f, 0.0f};
+                setAngularVel(0.0f);
+            }
+        }
+        else {
+            restTimer = 0.0f;
         }
     }
 

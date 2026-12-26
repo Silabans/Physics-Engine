@@ -4,17 +4,27 @@
 
 
 // Slingshot attribute initialization
-// (parameter order matches Slingshot.hpp: anchor, force_scalar, max_radius)
-Slingshot::Slingshot(Vector2D anchor_pos, float force_scalar, float max_radius)
+// (parameter order matches Slingshot.hpp: anchor, force_scalar, max_radius, world_gravity)
+Slingshot::Slingshot(Vector2D anchor_pos, float force_scalar, float max_radius, Vector2D world_gravity)
     : anchor(anchor_pos),
     startRadius(30.0f),
     maxRadius(max_radius),
     launchForceScalar(force_scalar),
+    gravity(world_gravity),
     state(SlingshotState::IDLE),
     birdPos(anchor_pos),
     activeBirdBody(nullptr),
     cooldownMax(4.0f),
     cooldownTimer(0.0f) {}
+
+
+// Back to IDLE with no active bird (used by Game::Reset on level restart)
+void Slingshot::Reset() {
+    state = SlingshotState::IDLE;
+    activeBirdBody = nullptr;
+    birdPos = anchor;
+    cooldownTimer = 0.0f;
+}
 
 
 //  Update the state machine of the slingshot
@@ -49,11 +59,16 @@ void Slingshot::Update(PhysicsWorld& world, float dt) {
                 Vector2D displacement = anchor - mousePos;
                 Vector2D launchVel = displacement * launchForceScalar;
 
-                float birdRadius = 15.0f;
-                float birdMass = 3.0f;
-                activeBirdBody = world.CreateCircle(birdPos, {0.0f, 0.0f},birdRadius, birdMass);
-
-                activeBirdBody->setVelocity(launchVel);
+                // the game layer owns the spawned bird (tracking, rendering, culling);
+                // the direct world.CreateCircle below is only a standalone fallback
+                if (spawnBird) {
+                    activeBirdBody = spawnBird(birdPos, launchVel);
+                }
+                else {
+                    float birdRadius = 15.0f;
+                    float birdMass = 5.0f;
+                    activeBirdBody = world.CreateCircle(birdPos, launchVel, birdRadius, birdMass);
+                }
 
                 state = SlingshotState::LAUNCHED;
                 cooldownTimer = 0.0f;
@@ -81,6 +96,11 @@ void Slingshot::Update(PhysicsWorld& world, float dt) {
             // If the bird has stopped or the cooldown threshold has been surpassed,
             // end the cooldown period
             if (birdStopped || cooldownTimer >= cooldownMax) {
+                if (birdRetired && activeBirdBody != nullptr) {
+                    // hand the spent bird back to the game layer (destroyed + bookkeeping)
+                    // while it is still alive - purging happens at the end of the next Step
+                    birdRetired(activeBirdBody);
+                }
                 state = SlingshotState::COOLDOWN;
             }
             break;
@@ -112,13 +132,19 @@ void Slingshot::Draw() {
 
     if (state == SlingshotState::DRAGGING) {
         Vector2D displacement = anchor - birdPos;
-        Vector2D initialVel = displacement * launchForceScalar;
-        Vector2D gravity = (Vector2D){0.0f, 900.0f};
+        Vector2D simVel = displacement * launchForceScalar;
+        Vector2D simPos = birdPos;
 
-        for (int i = 0; i <= 15; ++i) {
-            float t = i * 0.05f; // 0.05 s increments
-            Vector2D trajPos = birdPos + (initialVel * t) + ( gravity * 0.5f * t * t);
-            DrawCircle((int)(trajPos.x), (int)(trajPos.y), 3.0f, RAYWHITE);
+        // Simulate the exact same integration the engine uses (semi-implicit Euler at the
+        // world's fixed timestep, no drag) so the dots match the real flight precisely.
+        const float simDt = 0.01f;   // must match the fixed timestep in main()
+        const int simSteps = 100;    // ~1 second of predicted flight
+        for (int i = 1; i <= simSteps; ++i) {
+            simVel = simVel + gravity * simDt;
+            simPos = simPos + simVel * simDt;
+            if (i % 7 == 0) {
+                DrawCircle((int)simPos.x, (int)simPos.y, 3.0f, RAYWHITE);
+            }
         }
     }
 

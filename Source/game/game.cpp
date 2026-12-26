@@ -9,7 +9,18 @@
 Game::Game()
     : world({0.0f, 900.0f}),
       qt({400.0f, 300.0f, 400.0f, 300.0f}), // covers the whole 800x600 screen
-      slingshot({100.0f, 400.0f}, 10.0f, 80.0f) {} // (anchor, force_scalar, max_radius)
+      slingshot({100.0f, 400.0f}, 10.0f, 80.0f, {0.0f, 900.0f}) // (anchor, force_scalar, max_radius, gravity)
+{
+    // the slingshot asks the game layer to spawn / track / retire birds
+    slingshot.SetSpawnCallback([this](Vector2D pos, Vector2D vel) {
+        return SpawnBird(pos, vel);
+    });
+    slingshot.SetBirdRetiredCallback([this](RigidBody* bird) {
+        RetireBird(bird);
+    });
+
+    BuildLevel1();
+}
 
 
 void Game::Update(float dt) {
@@ -22,7 +33,7 @@ void Game::Update(float dt) {
     slingshot.Update(world, dt);
     world.Step(dt, 120);
 
-    //CleanupDeadBirds();
+    ProcessDamage(); // consume this step's collision events (damage, deaths, win check)
 }
 
 
@@ -47,8 +58,11 @@ void Game::DrawStructures() {
 
         else if (shape->type == ShapeType::BOX) {
             const Box* box = static_cast<const Box*>(shape);
+
+            // Rectangle = {x, y, width, height}; the origin (2nd arg) is the rotation pivot,
+            // placed at the body's centre so the box spins around its middle
             DrawRectanglePro(
-                {(int)str.body->getPositionX(), (int)str.body->getPositionY()},
+                {str.body->getPositionX(), str.body->getPositionY(), box->width, box->height},
                 {box->width / 2, box->height / 2},
                 str.body->getAngle(),
                 str.color
@@ -97,9 +111,35 @@ void Game::Draw() {
     EndDrawing();
 }
 
-// Automatically handled by the Slingshot class instance
-void Game::SpawnBird() {
+// Called by the Slingshot (via callback) the moment a bird is launched.
+// Game owns the bird from here on: rendering, culling and retirement.
+RigidBody* Game::SpawnBird(Vector2D pos, Vector2D vel) {
+    RigidBody* bird = world.CreateCircle({pos.x, pos.y}, vel, 15.0f, 5.0f);
+    bird->setRestitution(0.4f);
+    bird->setFriction(0.4f);
+
+    birds.push_back(GameObject(bird, RED, 100.0f));
     remainingBirds--;
+    return bird;
+}
+
+// Called by the Slingshot when the launched bird's turn ends (it stopped / timed out).
+// The body is destroyed (deferred) and removed from the tracked list.
+void Game::RetireBird(RigidBody* bird) {
+    if (bird == nullptr) return;
+
+    world.DestroyBody(bird); // actual removal is deferred to the end of the next Step
+
+    birds.erase(
+        std::remove_if(birds.begin(), birds.end(),
+            [bird](const GameObject& object) { return object.body == bird; }),
+        birds.end()
+    );
+
+    // out of birds while pigs remain -> the level is failed
+    if (pigsSpawned && !pigs.empty() && remainingBirds <= 0) {
+        levelLost = true;
+    }
 }
 
 
@@ -191,8 +231,69 @@ void Game::ScanAndRemove() {
 }
 
 
-bool Game::CheckWinStatus() {
-    // MVP: the level is won once at least one pig has spawned and every pig is gone.
-    // (A proper lose state arrives with the Phase 2 bird-lifecycle work.)
-    return pigsSpawned && pigs.empty();
+// Applies damage from the collision events generated during the last Step.
+// Resting-contact noise (small gravity-level impulses) is filtered out so stacks
+// cannot grind each other down while sitting still.
+void Game::ProcessDamage() {
+    const float IMPULSE_THRESHOLD = 400.0f;   // ignore resting-contact noise
+    const float DAMAGE_PER_IMPULSE = 0.06f;   // tune: a solid bird hit deals ~15-20 damage
+
+    for (const CollisionEvent& ev : world.GetCollisionEvents()) {
+        if (ev.impulse <= IMPULSE_THRESHOLD) continue;
+        float damage = (ev.impulse - IMPULSE_THRESHOLD) * DAMAGE_PER_IMPULSE;
+
+        auto damageList = [&](std::vector<GameObject>& list) {
+            for (size_t i = 0; i < list.size(); ) {
+                GameObject& object = list[i];
+                if (object.body == ev.a || object.body == ev.b) {
+                    object.health -= damage;
+                    if (object.health <= 0.0f) {
+                        world.DestroyBody(object.body); // deferred; erased from the world post-Step
+                        list.erase(list.begin() + i);
+                        continue; // re-check the same index (next object shifted into it)
+                    }
+                }
+                ++i;
+            }
+        };
+
+        damageList(pigs);
+        damageList(structures);
+        damageList(birds);
+    }
+
+    // win: at least one pig spawned and every pig is now gone
+    if (pigsSpawned && pigs.empty()) {
+        levelWon = true;
+    }
+}
+
+// Hardcoded Level 1: ground + a small tower holding two pigs (positions in one place for tuning)
+void Game::BuildLevel1() {
+    // ground (zero mass => immovable; position matches Game::DrawGround)
+    world.CreateBox({400.0f, 500.0f}, {0.0f, 0.0f}, 800.0f, 40.0f, 0.0f, 0.0f);
+
+    SpawnStructures({550.0f, 420.0f}, 120.0f, 20.0f, BROWN); // left vertical plank
+    SpawnStructures({650.0f, 420.0f}, 120.0f, 20.0f, BROWN); // right vertical plank
+    SpawnStructures({600.0f, 350.0f}, 20.0f, 140.0f, BROWN); // horizontal beam resting on the planks
+    SpawnPig({600.0f, 465.0f}); // pig between the planks
+    SpawnPig({600.0f, 325.0f}); // pig on top of the beam
+}
+
+// Full level restart (bound to the R key): wipes the world and rebuilds Level 1
+void Game::Reset() {
+    world.Clear(); // removes every body, including the ground (recreated below)
+
+    birds.clear();
+    pigs.clear();
+    structures.clear();
+    debris.clear();
+
+    levelWon = false;
+    levelLost = false;
+    remainingBirds = 3;
+    pigsSpawned = false;
+
+    slingshot.Reset();
+    BuildLevel1();
 }

@@ -45,6 +45,8 @@ void PhysicsWorld::PurgeMarkedBodies() {
 }
 
 void PhysicsWorld::Step(float dt, int fps) {
+    m_collisionEvents.clear(); // fresh contact report for this step
+
     // apply gravity as an external force on every dynamic body
     for (auto& body : m_bodies) {
         if (body->getInverseMass() > 0.0f) {
@@ -64,13 +66,14 @@ void PhysicsWorld::Step(float dt, int fps) {
                 RigidBody& b = *m_bodies[j];
 
                 if (a.isMarkedForDestruction() || b.isMarkedForDestruction()) continue;
+                if (a.getIsSleeping() && b.getIsSleeping()) continue; // resting islands stay frozen
 
                 // cheap early-out: skip pairs whose bounding circles cannot possibly touch
                 Vector2D delta = a.getPosition() - b.getPosition();
                 float boundSum = a.getBoundingRadius() + b.getBoundingRadius();
                 if (dot(delta, delta) > Vector2D::squaring(boundSum)) continue;
 
-                Collision::ResolvePair(a, b);
+                Collision::ResolvePair(a, b, m_collisionEvents);
             }
         }
     }

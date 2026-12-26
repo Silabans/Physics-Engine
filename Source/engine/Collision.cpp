@@ -3,6 +3,7 @@
 #include "Vector2D.hpp"
 #include <vector>
 #include <algorithm>
+#include <cmath>
 
 
 Vector2D Collision::CalculateVrel(const RigidBody& a, const RigidBody& b) {
@@ -13,7 +14,18 @@ Vector2D Collision::CalculateVrel(const RigidBody& a, const RigidBody& b) {
 }
 
 
-void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b) {
+// true if a world-space point lies inside an oriented box (with a small tolerance),
+// used to build the two-point contact manifold for box-box pairs
+static bool PointInBox(const Vector2D& p, const Box& box, const Vector2D& centre) {
+    std::array<Vector2D, 2> axes = box.get_axes();
+    Vector2D d = p - centre;
+    float localX = dot(d, axes[0]);
+    float localY = dot(d, axes[1]);
+    return std::abs(localX) <= box.halfExtents.x + 0.5f && std::abs(localY) <= box.halfExtents.y + 0.5f;
+}
+
+
+void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events) {
     const Circle* circleA = static_cast<const Circle*>(a.getShape());
     const Circle* circleB = static_cast<const Circle*>(b.getShape());
 
@@ -50,6 +62,8 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b) {
 
         a.setVelocity(va + impulse*a.getInverseMass());
         b.setVelocity(vb - impulse*b.getInverseMass());
+
+        events.push_back({ &a, &b, std::abs(j) }); // reported to the game layer for damage
     }
 
     // resolve overlapping circles
@@ -63,7 +77,7 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b) {
     b.setPosition(b.getPosition() - correction * b.getInverseMass());
 }
 
-void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat) {
+void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, std::vector<CollisionEvent>& events) {
     if (!sat.collision) return;
 
     // cast the shape (box) into actual box instances
@@ -95,78 +109,117 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat) {
     }
     
 
-    // Lever from the centers of the bodies to point of contact (perpendicular distances between pivot/COG and point of contact)
-    Vector2D ra = p - a.getPosition();
-    Vector2D rb = p - b.getPosition();
-
-    // Calculating jasper's level of gayness (adding up angular velocity)
-    Vector2D v_ra = cross(ra, a.getAngularVel()) + a.getVelocity(); 
-    Vector2D v_rb = cross(rb, b.getAngularVel()) + b.getVelocity();
-    Vector2D vrel = v_ra - v_rb;
-
-    float projected_speed = dot(vrel, sat.normal);
-    if (projected_speed > 0.0f) return; // moving apart already
-
-    // effective torque (if normal and lever are parallel -> zero torque, as sin(0) = 0)
-    float ra_cross_normal = cross(ra, sat.normal);
-    float rb_cross_normal = cross(rb, sat.normal);
-
     float totalInverseMass = a.getInverseMass() + b.getInverseMass();
 
-    // Why is the cross product squared?
-    // change in angular velocity (w) = Inverse mass * cross product
-    // w changes the contact point's velocity via cross(r, w) -> so the cross product feeds into itself (increase in angular velocity leads to higher point velocity)
-    // change in v_point = cross(r, w) -> done to find the actual change in velocity (not just rotation) of the point
-    // This is because v = w x r
-    float inverseMassSum = totalInverseMass + Vector2D::squaring(ra_cross_normal) * a.getInverseInertia() + Vector2D::squaring(rb_cross_normal) * b.getInverseInertia();
-
-    if (inverseMassSum <= 0.0001f) return; // prevents Zero Division Error
-
-    // restitution from the bodies' materials; slow resting contacts don't bounce (keeps stacks stable)
-    float e = std::max(a.getRestitution(), b.getRestitution());
-    if (-projected_speed < 40.0f) e = 0.0f;
-
-    // Calculating impulse magnitude j
-    float j = -(1.0f + e) * projected_speed / inverseMassSum;
-    Vector2D impulse = sat.normal * j; // j in the direction of the normal
-
-    // updating velocity and angular velocity
-    a.setVelocity(a.getVelocity() + impulse * a.getInverseMass());
-    a.setAngularVel(a.getAngularVel() + cross(ra, impulse) * a.getInverseInertia());
-
-    b.setVelocity(b.getVelocity() - impulse * b.getInverseMass());
-    b.setAngularVel(b.getAngularVel() - cross(rb, impulse) * b.getInverseInertia());
-
-    // --- Friction impulse (along the tangent), clamped by Coulomb's law: |jt| <= mu * |j| ---
-    // Without this, boxes slide like ice and towers cannot stack stably.
-    Vector2D tangent = vrel - sat.normal * projected_speed; // vrel minus its normal component
-    float tangentLen = std::sqrt(dot(tangent, tangent));
-    if (tangentLen > 0.01f) {
-        tangent = tangent / tangentLen;
-
-        float ra_cross_t = cross(ra, tangent);
-        float rb_cross_t = cross(rb, tangent);
-        float inverseMassSumT = totalInverseMass + Vector2D::squaring(ra_cross_t) * a.getInverseInertia() + Vector2D::squaring(rb_cross_t) * b.getInverseInertia();
-
-        float jt = -dot(vrel, tangent) / inverseMassSumT;
-        float mu = (a.getFriction() + b.getFriction()) * 0.5f;
-        float maxFriction = mu * std::abs(j);
-        jt = std::clamp(jt, -maxFriction, maxFriction);
-
-        Vector2D frictionImpulse = tangent * jt;
-
-        a.setVelocity(a.getVelocity() + frictionImpulse * a.getInverseMass());
-        a.setAngularVel(a.getAngularVel() + cross(ra, frictionImpulse) * a.getInverseInertia());
-
-        b.setVelocity(b.getVelocity() - frictionImpulse * b.getInverseMass());
-        b.setAngularVel(b.getAngularVel() - cross(rb, frictionImpulse) * b.getInverseInertia());
+    // early-out using the deepest contact point: if even that point is separating, skip the pair
+    {
+        Vector2D ra0 = p - a.getPosition();
+        Vector2D rb0 = p - b.getPosition();
+        Vector2D v_ra0 = cross(ra0, a.getAngularVel()) + a.getVelocity();
+        Vector2D v_rb0 = cross(rb0, b.getAngularVel()) + b.getVelocity();
+        if (dot(v_ra0 - v_rb0, sat.normal) > 0.0f) return; // moving apart already
     }
 
-    float max_correction = 10.0f; // preventing weird teleportation
-    float corrected_depth = std::min(sat.overlap_depth, max_correction);
+    // --- mini contact manifold (up to 2 points) ---
+    // Resolving at a single vertex makes boxes seesaw around one corner, which is what kept
+    // collapsing the towers. Collecting a vertex from each box that lies inside the other
+    // gives a stable two-point base (e.g. both plank tops under the beam).
+    Vector2D contacts[2];
+    int contactCount = 0;
 
-    float percentage_change = 0.8f;
-    if (totalInverseMass > 0.0f) {
+    for (const Vector2D& v : verts_a) {
+        if (contactCount >= 2) break;
+        if (PointInBox(v, *box_b, b.getPosition())) contacts[contactCount++] = v;
+    }
+    for (const Vector2D& v : verts_b) {
+        if (contactCount >= 2) break;
+        if (PointInBox(v, *box_a, a.getPosition())) contacts[contactCount++] = v;
+    }
+    if (contactCount == 0) {
+        contacts[0] = p; // fallback: the deepest vertex found by the SAT pass
+        contactCount = 1;
+    }
+
+    float impulseMagSum = 0.0f;
+
+    for (int ci = 0; ci < contactCount; ++ci) {
+        const Vector2D& c = contacts[ci];
+
+        // Lever from the body centres to this contact point
+        Vector2D ra = c - a.getPosition();
+        Vector2D rb = c - b.getPosition();
+
+        // contact point velocity = linear + rotational contribution (v = w x r)
+        Vector2D v_ra = cross(ra, a.getAngularVel()) + a.getVelocity();
+        Vector2D v_rb = cross(rb, b.getAngularVel()) + b.getVelocity();
+        Vector2D vrel = v_ra - v_rb;
+
+        float projected_speed = dot(vrel, sat.normal);
+        if (projected_speed >= 0.0f) continue; // this contact is already separating
+
+        float ra_cross_normal = cross(ra, sat.normal);
+        float rb_cross_normal = cross(rb, sat.normal);
+        float inverseMassSum = totalInverseMass
+            + Vector2D::squaring(ra_cross_normal) * a.getInverseInertia()
+            + Vector2D::squaring(rb_cross_normal) * b.getInverseInertia();
+        if (inverseMassSum <= 0.0001f) continue; // prevents Zero Division Error
+
+        // restitution from the bodies' materials; slow resting contacts don't bounce (keeps stacks stable)
+        float e = std::max(a.getRestitution(), b.getRestitution());
+        if (-projected_speed < 40.0f) e = 0.0f;
+
+        // split the impulse across the contact points so two-point contacts do not over-correct
+        float j = -(1.0f + e) * projected_speed / inverseMassSum / contactCount;
+        Vector2D impulse = sat.normal * j; // j in the direction of the normal
+        impulseMagSum += std::abs(j);
+
+        // updating velocity and angular velocity
+        a.setVelocity(a.getVelocity() + impulse * a.getInverseMass());
+        a.setAngularVel(a.getAngularVel() + cross(ra, impulse) * a.getInverseInertia());
+
+        b.setVelocity(b.getVelocity() - impulse * b.getInverseMass());
+        b.setAngularVel(b.getAngularVel() - cross(rb, impulse) * b.getInverseInertia());
+
+        // --- Friction impulse (along the tangent), clamped by Coulomb's law: |jt| <= mu * |j| ---
+        // Without this, boxes slide like ice and towers cannot stack stably.
+        Vector2D tangent = vrel - sat.normal * projected_speed; // vrel minus its normal component
+        float tangentLen = std::sqrt(dot(tangent, tangent));
+        if (tangentLen > 0.01f) {
+            tangent = tangent / tangentLen;
+
+            float ra_cross_t = cross(ra, tangent);
+            float rb_cross_t = cross(rb, tangent);
+            float inverseMassSumT = totalInverseMass
+                + Vector2D::squaring(ra_cross_t) * a.getInverseInertia()
+                + Vector2D::squaring(rb_cross_t) * b.getInverseInertia();
+
+            float jt = -dot(vrel, tangent) / inverseMassSumT / contactCount;
+            float mu = (a.getFriction() + b.getFriction()) * 0.5f;
+            float maxFriction = mu * std::abs(j);
+            jt = std::clamp(jt, -maxFriction, maxFriction);
+
+            Vector2D frictionImpulse = tangent * jt;
+
+            a.setVelocity(a.getVelocity() + frictionImpulse * a.getInverseMass());
+            a.setAngularVel(a.getAngularVel() + cross(ra, frictionImpulse) * a.getInverseInertia());
+
+            b.setVelocity(b.getVelocity() - frictionImpulse * b.getInverseMass());
+            b.setAngularVel(b.getAngularVel() - cross(rb, frictionImpulse) * b.getInverseInertia());
+        }
+    }
+
+    if (impulseMagSum > 0.0f) {
+        events.push_back({ &a, &b, impulseMagSum }); // reported to the game layer for damage
+    }
+
+    // penetration correction with a small slop: tiny overlaps are left alone so resting
+    // stacks settle instead of being pumped with energy every frame (jitter/float fix)
+    const float CORRECTION_SLOP = 0.5f;
+    float max_correction = 10.0f; // preventing weird teleportation
+    float corrected_depth = std::min(std::max(sat.overlap_depth - CORRECTION_SLOP, 0.0f), max_correction);
+
+    float percentage_change = 0.5f;
+    if (totalInverseMass > 0.0f && corrected_depth > 0.0f) {
         // large total mass and overlap depth -> larger correction,
         Vector2D correction = sat.normal * ((corrected_depth / totalInverseMass) * percentage_change);
 
@@ -177,7 +230,7 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat) {
 
 }
 
-void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b) {
+void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events) {
     const Box* box = static_cast<const Box*>(a.getShape());
     const Circle* circle = static_cast<const Circle*>(b.getShape());
 
@@ -250,6 +303,8 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b) {
 
     b.setVelocity(b.getVelocity() + impulse * b.getInverseMass());
 
+    events.push_back({ &a, &b, std::abs(j) }); // reported to the game layer for damage
+
     // --- Friction impulse (along the tangent), clamped by Coulomb's law: |jt| <= mu * |j| ---
     Vector2D tangent = vrel - normal * projected_speed;
     float tangentLen = std::sqrt(dot(tangent, tangent));
@@ -272,14 +327,15 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b) {
         b.setVelocity(b.getVelocity() + frictionImpulse * b.getInverseMass());
     }
 
-    // spatial/overlap correction
+    // spatial/overlap correction (with slop - see ResolveBoxCollision)
     float penetration = circle->radius - dist;
-    float percentage_change = 0.7f;
+    const float CORRECTION_SLOP = 0.5f;
+    float percentage_change = 0.5f;
     float totalInverseMass = a.getInverseMass() + b.getInverseMass();
 
-    if (penetration > 0.0f && totalInverseMass > 0.0f) {
+    if (penetration > CORRECTION_SLOP && totalInverseMass > 0.0f) {
         // large total mass and overlap depth -> larger correction,
-        Vector2D correction = normal * ((penetration / totalInverseMass) * percentage_change);
+        Vector2D correction = normal * (((penetration - CORRECTION_SLOP) / totalInverseMass) * percentage_change);
 
         // the heavier object will be displaced less (more inertia)
         a.setPosition((Vector2D)a.getPosition() - correction * a.getInverseMass()); // a moves in +ve direction -> correction is in the opposite (-ve) direction
@@ -288,23 +344,23 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b) {
 }
 
 
-void Collision::ResolvePair(RigidBody& a, RigidBody& b) {
+void Collision::ResolvePair(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events) {
     if (&a == &b) return;
 
     if (a.getShape()->type == ShapeType::CIRCLE && b.getShape()->type == ShapeType::CIRCLE) {
-        ResolveCircleCollision(a, b);
+        ResolveCircleCollision(a, b, events);
     }
 
     if (a.getShape()->type == ShapeType::BOX && b.getShape()->type == ShapeType::BOX) {
         SATresult sat = check_box_collision(a, b);
-        ResolveBoxCollision(a, b, sat);
+        ResolveBoxCollision(a, b, sat, events);
     }
 
     if (a.getShape()->type == ShapeType::BOX && b.getShape()->type == ShapeType::CIRCLE) {
-        ResolveBoxCircleCollision(a, b);
+        ResolveBoxCircleCollision(a, b, events);
     }
 
     else if (a.getShape()->type == ShapeType::CIRCLE && b.getShape()->type == ShapeType::BOX) {
-        ResolveBoxCircleCollision(b, a); // flip the positions of the arguments
+        ResolveBoxCircleCollision(b, a, events); // flip the positions of the arguments
     }
 }
