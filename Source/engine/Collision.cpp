@@ -43,6 +43,9 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<C
 
     if (square_dist >= Vector2D::squaring(total_radius) || square_dist == 0.0f) return;
 
+    a.markContact(&b);
+    b.markContact(&a);
+
     Vector2D va = a.getVelocity();
     Vector2D vb = b.getVelocity();
     Vector2D vrel = CalculateVrel(a, b);
@@ -79,6 +82,9 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<C
 
 void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, std::vector<CollisionEvent>& events) {
     if (!sat.collision) return;
+
+    a.markContact(&b);
+    b.markContact(&a);
 
     // cast the shape (box) into actual box instances
     const Box* box_a = static_cast<const Box*>(a.getShape());
@@ -261,6 +267,9 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vecto
     float dx = localX - px; // x distance from contact point to circle's centre
     float dy = localY - py;
     if (dy*dy + dx*dx > Vector2D::squaring(circle->radius)) return;
+
+    a.markContact(&b);
+    b.markContact(&a);
     
     // transforming these coordinates back to the world space
     Vector2D world_p = a.getPosition() + axes[0]*px + axes[1]*py;

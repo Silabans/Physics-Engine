@@ -3,6 +3,7 @@
 #include <cmath>
 #include <array>
 #include <optional>
+#include <vector>
 #include "Vector2D.hpp"
 
 
@@ -126,6 +127,13 @@ private:
     // deferred destruction flag -> body is skipped by the solver and erased at the end of Step
     bool markedForDestruction{false};
 
+    // contact bookkeeping for the current Step: PhysicsWorld wakes sleepers whose
+    // contact count dropped to zero (lost support), and wakes the neighbours of any
+    // body that gets destroyed (otherwise floating islands of mutually-touching
+    // sleepers - beam + pig with no pillars - would hover in mid-air forever)
+    bool contactedThisStep{false};
+    std::vector<RigidBody*> touchedBodies;
+
     // simple sleep system: bodies at rest stop being simulated until hit hard enough.
     // Without this, the per-step gravity noise keeps stacks creeping apart.
     float restTimer{0.0f};
@@ -196,6 +204,19 @@ public:
     // deferred destruction (actual removal handled by PhysicsWorld at the end of Step)
     void markForDestruction() { markedForDestruction = true; }
     const bool isMarkedForDestruction() const { return markedForDestruction; }
+
+    // contact bookkeeping (PhysicsWorld wakes sleepers that lost their support, and
+    // wakes the neighbours of destroyed bodies so floating islands cannot persist)
+    void markContact(RigidBody* other) {
+        contactedThisStep = true;
+        touchedBodies.push_back(other);
+    }
+    void clearContacts() {
+        contactedThisStep = false;
+        touchedBodies.clear();
+    }
+    const bool hasContactedThisStep() const { return contactedThisStep; }
+    const std::vector<RigidBody*>& getTouchedBodies() const { return touchedBodies; }
 
     // sleeping (rest) state
     const bool getIsSleeping() const { return isSleeping; }

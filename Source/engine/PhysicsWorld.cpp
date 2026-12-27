@@ -35,8 +35,21 @@ void PhysicsWorld::Clear() {
     m_bodies.clear();
 }
 
-// Erases every body flagged with markForDestruction
+// Erases every body flagged with markForDestruction.
+// Before erasing, every neighbour that was touching a destroyed body this Step is woken:
+// without this, a sleeping island left behind (e.g. a beam and a pig with both pillars
+// gone) would treat each other as mutual support and float in mid-air forever.
 void PhysicsWorld::PurgeMarkedBodies() {
+    for (auto& body : m_bodies) {
+        if (body->isMarkedForDestruction()) {
+            for (RigidBody* neighbour : body->getTouchedBodies()) {
+                if (neighbour != nullptr && !neighbour->isMarkedForDestruction()) {
+                    neighbour->wake();
+                }
+            }
+        }
+    }
+
     m_bodies.erase(
         std::remove_if(m_bodies.begin(), m_bodies.end(),
             [](const std::shared_ptr<RigidBody>& body) { return body->isMarkedForDestruction(); }),
@@ -46,6 +59,7 @@ void PhysicsWorld::PurgeMarkedBodies() {
 
 void PhysicsWorld::Step(float dt, int fps) {
     m_collisionEvents.clear(); // fresh contact report for this step
+    for (auto& body : m_bodies) body->clearContacts();
 
     // apply gravity as an external force on every dynamic body
     for (auto& body : m_bodies) {
@@ -74,7 +88,15 @@ void PhysicsWorld::Step(float dt, int fps) {
                 RigidBody& b = *m_bodies[j];
 
                 if (a.isMarkedForDestruction() || b.isMarkedForDestruction()) continue;
-                if (a.getIsSleeping() && b.getIsSleeping()) continue; // resting islands stay frozen
+
+                if (a.getIsSleeping() && b.getIsSleeping()) {
+                    // resting islands: both frozen but still in contact - counts as mutual
+                    // support, so neither may be woken by the lost-support check below
+                    // (if their real supports are destroyed, PurgeMarkedBodies wakes them)
+                    a.markContact(&b);
+                    b.markContact(&a);
+                    continue;
+                }
 
                 // cheap early-out: skip pairs whose bounding circles cannot possibly touch
                 Vector2D delta = a.getPosition() - b.getPosition();
@@ -83,6 +105,16 @@ void PhysicsWorld::Step(float dt, int fps) {
 
                 Collision::ResolvePair(a, b, m_collisionEvents);
             }
+        }
+    }
+
+    // wake any sleeping body that recorded zero contacts this step - its support has
+    // vanished (e.g. the block under it was knocked away), so gravity must act on it again.
+    // (The sleep branch zeroes velocity every step, so without this a floating sleeper
+    // could never build up the speed needed to hit the normal wake threshold.)
+    for (auto& body : m_bodies) {
+        if (body->getIsSleeping() && !body->hasContactedThisStep()) {
+            body->wake();
         }
     }
 
