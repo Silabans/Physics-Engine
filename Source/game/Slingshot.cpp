@@ -140,13 +140,13 @@ void Slingshot::Draw() {
         Vector2D simPos = birdPos;
 
         // Simulate the exact same integration the engine uses (semi-implicit Euler at the
-        // world's fixed timestep, no drag) so the dots match the real flight precisely.
-        const float simDt = 0.01f;   // must match the fixed timestep in main()
-        const int simSteps = 100;    // ~1 second of predicted flight
+        // world's solver substep dt/2, no drag) so the dots match the real flight precisely.
+        const float simDt = 0.005f;  // dt/2: the engine solver now runs 2 substeps per frame
+        const int simSteps = 200;    // ~1 second of predicted flight
         for (int i = 1; i <= simSteps; ++i) {
             simVel = simVel + gravity * simDt;
             simPos = simPos + simVel * simDt;
-            if (i % 7 == 0) {
+            if (i % 14 == 0) {
                 DrawCircle((int)simPos.x, (int)simPos.y, 3.0f, RAYWHITE);
             }
         }

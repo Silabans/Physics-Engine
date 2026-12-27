@@ -135,19 +135,21 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
         if (dot(v_ra0 - v_rb0, sat.normal) > 0.0f) return; // moving apart already
     }
 
-    // --- mini contact manifold (up to 2 points) ---
-    // Resolving at a single vertex makes boxes seesaw around one corner, which is what kept
-    // collapsing the towers. Collecting a vertex from each box that lies inside the other
-    // gives a stable two-point base (e.g. both plank tops under the beam).
-    Vector2D contacts[2];
+    // --- mini contact manifold (up to 4 points) ---
+    // Resolving at a single vertex made boxes seesaw around one corner, which is what kept
+    // collapsing the towers. Collecting vertices from each box that lie inside the other
+    // gives a stable multi-point base (e.g. both plank tops under the beam). With Baumgarte
+    // stabilization active, extra points also distribute the push-out across the contact
+    // patch, which reduces the chance of a rotating corner tunnelling through thin planks.
+    Vector2D contacts[4];
     int contactCount = 0;
 
     for (const Vector2D& v : verts_a) {
-        if (contactCount >= 2) break;
+        if (contactCount >= 4) break;
         if (PointInBox(v, *box_b, b.getPosition())) contacts[contactCount++] = v;
     }
     for (const Vector2D& v : verts_b) {
-        if (contactCount >= 2) break;
+        if (contactCount >= 4) break;
         if (PointInBox(v, *box_a, a.getPosition())) contacts[contactCount++] = v;
     }
     if (contactCount == 0) {
