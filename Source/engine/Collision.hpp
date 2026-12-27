@@ -14,12 +14,13 @@ struct CollisionEvent {
 
 // Static dispatcher + impulse resolvers for every shape-pair combination.
 // All resolvers expect the SAT/contact data to be up to date for the current step.
+// dt is required by the Baumgarte stabilization term of the contact impulses.
 class Collision {
 private:
     static Vector2D CalculateVrel(const RigidBody& a, const RigidBody& b);
-    static void ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events);
-    static void ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, std::vector<CollisionEvent>& events);
-    static void ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events);
+    static void ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events, float dt);
+    static void ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, std::vector<CollisionEvent>& events, float dt);
+    static void ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events, float dt);
 public:
-    static void ResolvePair(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events);
+    static void ResolvePair(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events, float dt);
 };

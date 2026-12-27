@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <cmath>
 
+// shared solver tuning
+static constexpr float CORRECTION_SLOP = 0.5f; // penetrations below this are ignored by corrections
+static constexpr float BAUMGARTE = 0.2f;       // fraction of penetration baked into the velocity solve
+
 
 Vector2D Collision::CalculateVrel(const RigidBody& a, const RigidBody& b) {
     Vector2D va = a.getVelocity();
@@ -25,7 +29,7 @@ static bool PointInBox(const Vector2D& p, const Box& box, const Vector2D& centre
 }
 
 
-void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events) {
+void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events, float dt) {
     const Circle* circleA = static_cast<const Circle*>(a.getShape());
     const Circle* circleB = static_cast<const Circle*>(b.getShape());
 
@@ -60,7 +64,12 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<C
         float e = std::max(a.getRestitution(), b.getRestitution());
         if (-projectedVel < 30.0f) e = 0.0f;
 
-        float j = -(1.0f + e)*projectedVel / invMassSum; // magnitude of impulse
+        // Baumgarte stabilization: bake a fraction of the penetration into the velocity
+        // solve so overlapping bodies are actively pushed apart instead of sinking
+        float overlap = total_radius - dist;
+        float bias = (BAUMGARTE / dt) * std::max(overlap - CORRECTION_SLOP, 0.0f);
+
+        float j = (-(1.0f + e) * projectedVel + bias) / invMassSum; // magnitude of impulse
         Vector2D impulse = normal * j;
 
         a.setVelocity(va + impulse*a.getInverseMass());
@@ -80,7 +89,7 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<C
     b.setPosition(b.getPosition() - correction * b.getInverseMass());
 }
 
-void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, std::vector<CollisionEvent>& events) {
+void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, std::vector<CollisionEvent>& events, float dt) {
     if (!sat.collision) return;
 
     a.markContact(&b);
@@ -175,8 +184,13 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
         float e = std::max(a.getRestitution(), b.getRestitution());
         if (-projected_speed < 40.0f) e = 0.0f;
 
+        // Baumgarte stabilization: bake a fraction of the penetration into the velocity
+        // solve so rotating/tipping bodies are actively pushed out instead of clipping
+        // through thin planks (the saw-tooth "beam clips through pillar" failure mode)
+        float bias = (BAUMGARTE / dt) * std::max(sat.overlap_depth - CORRECTION_SLOP, 0.0f);
+
         // split the impulse across the contact points so two-point contacts do not over-correct
-        float j = -(1.0f + e) * projected_speed / inverseMassSum / contactCount;
+        float j = (-(1.0f + e) * projected_speed + bias) / inverseMassSum / contactCount;
         Vector2D impulse = sat.normal * j; // j in the direction of the normal
         impulseMagSum += std::abs(j);
         maxImpactSpeed = std::max(maxImpactSpeed, -projected_speed);
@@ -220,13 +234,12 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
         events.push_back({ &a, &b, impulseMagSum, maxImpactSpeed }); // impulse + closing speed
     }
 
-    // penetration correction with a small slop: tiny overlaps are left alone so resting
-    // stacks settle instead of being pumped with energy every frame (jitter/float fix)
-    const float CORRECTION_SLOP = 0.5f;
-    float max_correction = 10.0f; // preventing weird teleportation
+    // positional correction pass (with slop) - kept gentle because Baumgarte already
+    // actively pushes penetrations out during the velocity solve (jitter/float fix)
+    float max_correction = 6.0f; // preventing weird teleportation
     float corrected_depth = std::min(std::max(sat.overlap_depth - CORRECTION_SLOP, 0.0f), max_correction);
 
-    float percentage_change = 0.5f;
+    float percentage_change = 0.2f;
     if (totalInverseMass > 0.0f && corrected_depth > 0.0f) {
         // large total mass and overlap depth -> larger correction,
         Vector2D correction = sat.normal * ((corrected_depth / totalInverseMass) * percentage_change);
@@ -238,7 +251,7 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
 
 }
 
-void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events) {
+void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events, float dt) {
     const Box* box = static_cast<const Box*>(a.getShape());
     const Circle* circle = static_cast<const Circle*>(b.getShape());
 
@@ -305,8 +318,10 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vecto
     float e = std::max(a.getRestitution(), b.getRestitution());
     if (-projected_speed < 40.0f) e = 0.0f;
 
-    // calculating impulse
-    float j = -(1.0f + e) * projected_speed / inverseMassSum;
+    // calculating impulse (Baumgarte stabilization pushes penetrations out during the solve)
+    float penetration = circle->radius - dist;
+    float bias = (BAUMGARTE / dt) * std::max(penetration - CORRECTION_SLOP, 0.0f);
+    float j = (-(1.0f + e) * projected_speed + bias) / inverseMassSum;
     Vector2D impulse = normal * j; // gives direction (along the normal)
 
     a.setVelocity(a.getVelocity() - impulse * a.getInverseMass());
@@ -339,9 +354,7 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vecto
     }
 
     // spatial/overlap correction (with slop - see ResolveBoxCollision)
-    float penetration = circle->radius - dist;
-    const float CORRECTION_SLOP = 0.5f;
-    float percentage_change = 0.5f;
+    float percentage_change = 0.2f;
     float totalInverseMass = a.getInverseMass() + b.getInverseMass();
 
     if (penetration > CORRECTION_SLOP && totalInverseMass > 0.0f) {
@@ -355,23 +368,23 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vecto
 }
 
 
-void Collision::ResolvePair(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events) {
+void Collision::ResolvePair(RigidBody& a, RigidBody& b, std::vector<CollisionEvent>& events, float dt) {
     if (&a == &b) return;
 
     if (a.getShape()->type == ShapeType::CIRCLE && b.getShape()->type == ShapeType::CIRCLE) {
-        ResolveCircleCollision(a, b, events);
+        ResolveCircleCollision(a, b, events, dt);
     }
 
     if (a.getShape()->type == ShapeType::BOX && b.getShape()->type == ShapeType::BOX) {
         SATresult sat = check_box_collision(a, b);
-        ResolveBoxCollision(a, b, sat, events);
+        ResolveBoxCollision(a, b, sat, events, dt);
     }
 
     if (a.getShape()->type == ShapeType::BOX && b.getShape()->type == ShapeType::CIRCLE) {
-        ResolveBoxCircleCollision(a, b, events);
+        ResolveBoxCircleCollision(a, b, events, dt);
     }
 
     else if (a.getShape()->type == ShapeType::CIRCLE && b.getShape()->type == ShapeType::BOX) {
-        ResolveBoxCircleCollision(b, a, events); // flip the positions of the arguments
+        ResolveBoxCircleCollision(b, a, events, dt); // flip the positions of the arguments
     }
 }

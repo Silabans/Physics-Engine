@@ -289,6 +289,11 @@ public:
             setAngularVel(0.0f);
         }
 
+        // clamp angular speed: fast spins are the main way bodies tunnel through thin geometry
+        const float MAX_ANGULAR = 20.0f; // rad/s
+        if (getAngularVel() > MAX_ANGULAR) setAngularVel(MAX_ANGULAR);
+        else if (getAngularVel() < -MAX_ANGULAR) setAngularVel(-MAX_ANGULAR);
+
         if (shape->type == ShapeType::BOX) {
             static_cast<Box*>(shape.get())->angle = angle;
             // get() fetches the actual object (not just the pointer)

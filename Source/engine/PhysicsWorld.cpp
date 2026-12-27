@@ -27,8 +27,22 @@ RigidBody* PhysicsWorld::CreateCircle(Vector2D position, Vector2D vel, float rad
 // Flags a body for destruction; it is actually erased at the end of the next Step.
 // This keeps the raw pointers held by the game layer (GameObject::body) valid while a step runs,
 // and guarantees no dangling pointer can be dereferenced by an in-progress collision resolution.
+//
+// The neighbour wake happens HERE, at mark time, because the dying body's touchedBodies list
+// still holds the contacts of the last completed Step. By the time PurgeMarkedBodies runs, the
+// dying body has already been skipped by the solver for a full Step, so its list has been
+// cleared and the wake information would be lost.
 void PhysicsWorld::DestroyBody(RigidBody* body) {
-    if (body != nullptr) body->markForDestruction();
+    if (body == nullptr || body->isMarkedForDestruction()) return; // idempotent
+
+    body->markForDestruction();
+
+    // wake everything that was resting on / touching the dying body
+    for (RigidBody* neighbour : body->getTouchedBodies()) {
+        if (neighbour != nullptr && !neighbour->isMarkedForDestruction()) {
+            neighbour->wake();
+        }
+    }
 }
 
 void PhysicsWorld::Clear() {
@@ -36,20 +50,8 @@ void PhysicsWorld::Clear() {
 }
 
 // Erases every body flagged with markForDestruction.
-// Before erasing, every neighbour that was touching a destroyed body this Step is woken:
-// without this, a sleeping island left behind (e.g. a beam and a pig with both pillars
-// gone) would treat each other as mutual support and float in mid-air forever.
+// (Neighbour waking happens in DestroyBody at mark time - see the comment there.)
 void PhysicsWorld::PurgeMarkedBodies() {
-    for (auto& body : m_bodies) {
-        if (body->isMarkedForDestruction()) {
-            for (RigidBody* neighbour : body->getTouchedBodies()) {
-                if (neighbour != nullptr && !neighbour->isMarkedForDestruction()) {
-                    neighbour->wake();
-                }
-            }
-        }
-    }
-
     m_bodies.erase(
         std::remove_if(m_bodies.begin(), m_bodies.end(),
             [](const std::shared_ptr<RigidBody>& body) { return body->isMarkedForDestruction(); }),
@@ -89,21 +91,25 @@ void PhysicsWorld::Step(float dt, int fps) {
 
                 if (a.isMarkedForDestruction() || b.isMarkedForDestruction()) continue;
 
+                // cheap early-out: skip pairs whose bounding circles cannot possibly touch.
+                // MUST run before the sleeping check - otherwise distant sleeping bodies
+                // would mark each other as "contacts" and the lost-support wake below
+                // would never fire (this was the floating-pig bug).
+                Vector2D delta = a.getPosition() - b.getPosition();
+                float boundSum = a.getBoundingRadius() + b.getBoundingRadius();
+                if (dot(delta, delta) > Vector2D::squaring(boundSum)) continue;
+
                 if (a.getIsSleeping() && b.getIsSleeping()) {
-                    // resting islands: both frozen but still in contact - counts as mutual
-                    // support, so neither may be woken by the lost-support check below
-                    // (if their real supports are destroyed, PurgeMarkedBodies wakes them)
+                    // resting islands: both frozen, within contact range, and they were
+                    // touching when they fell asleep - counts as mutual support, so neither
+                    // may be woken by the lost-support check below. (If their real supports
+                    // are destroyed, DestroyBody wakes them via the touchedBodies list.)
                     a.markContact(&b);
                     b.markContact(&a);
                     continue;
                 }
 
-                // cheap early-out: skip pairs whose bounding circles cannot possibly touch
-                Vector2D delta = a.getPosition() - b.getPosition();
-                float boundSum = a.getBoundingRadius() + b.getBoundingRadius();
-                if (dot(delta, delta) > Vector2D::squaring(boundSum)) continue;
-
-                Collision::ResolvePair(a, b, m_collisionEvents);
+                Collision::ResolvePair(a, b, m_collisionEvents, dt);
             }
         }
     }
