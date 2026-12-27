@@ -134,6 +134,8 @@ private:
     static constexpr float WAKE_SPEED_SQ = 120.0f * 120.0f;  // impacts faster than this wake a sleeper
     static constexpr float WAKE_ANGULAR = 0.5f;              // rad/s
     static constexpr float SLEEP_SPEED_SQ = 6.0f * 6.0f;     // slower than this counts as "at rest"
+    // (a tight threshold is safe now: gravity is written into velocity BEFORE the solver,
+    // so resting bodies exit each step at ~0 velocity instead of ~9px/s of stale gravity)
     static constexpr float SLEEP_ANGULAR = 0.05f;
     static constexpr float SLEEP_DELAY = 0.6f;               // seconds of stillness before sleeping
 

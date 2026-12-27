@@ -63,7 +63,7 @@ void Collision::ResolveCircleCollision(RigidBody& a, RigidBody& b, std::vector<C
         a.setVelocity(va + impulse*a.getInverseMass());
         b.setVelocity(vb - impulse*b.getInverseMass());
 
-        events.push_back({ &a, &b, std::abs(j) }); // reported to the game layer for damage
+        events.push_back({ &a, &b, std::abs(j), -projectedVel }); // impulse + closing speed
     }
 
     // resolve overlapping circles
@@ -141,6 +141,7 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
     }
 
     float impulseMagSum = 0.0f;
+    float maxImpactSpeed = 0.0f; // fastest closing speed across the contact points
 
     for (int ci = 0; ci < contactCount; ++ci) {
         const Vector2D& c = contacts[ci];
@@ -172,6 +173,7 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
         float j = -(1.0f + e) * projected_speed / inverseMassSum / contactCount;
         Vector2D impulse = sat.normal * j; // j in the direction of the normal
         impulseMagSum += std::abs(j);
+        maxImpactSpeed = std::max(maxImpactSpeed, -projected_speed);
 
         // updating velocity and angular velocity
         a.setVelocity(a.getVelocity() + impulse * a.getInverseMass());
@@ -209,7 +211,7 @@ void Collision::ResolveBoxCollision(RigidBody& a, RigidBody& b, SATresult sat, s
     }
 
     if (impulseMagSum > 0.0f) {
-        events.push_back({ &a, &b, impulseMagSum }); // reported to the game layer for damage
+        events.push_back({ &a, &b, impulseMagSum, maxImpactSpeed }); // impulse + closing speed
     }
 
     // penetration correction with a small slop: tiny overlaps are left alone so resting
@@ -303,7 +305,7 @@ void Collision::ResolveBoxCircleCollision(RigidBody& a, RigidBody& b, std::vecto
 
     b.setVelocity(b.getVelocity() + impulse * b.getInverseMass());
 
-    events.push_back({ &a, &b, std::abs(j) }); // reported to the game layer for damage
+    events.push_back({ &a, &b, std::abs(j), -projected_speed }); // impulse + closing speed
 
     // --- Friction impulse (along the tangent), clamped by Coulomb's law: |jt| <= mu * |j| ---
     Vector2D tangent = vrel - normal * projected_speed;

@@ -14,7 +14,7 @@ Slingshot::Slingshot(Vector2D anchor_pos, float force_scalar, float max_radius, 
     state(SlingshotState::IDLE),
     birdPos(anchor_pos),
     activeBirdBody(nullptr),
-    cooldownMax(4.0f),
+    cooldownMax(3.0f), // hard cap on how long the spent bird stays rolling on screen
     cooldownTimer(0.0f) {}
 
 
@@ -56,7 +56,10 @@ void Slingshot::Update(PhysicsWorld& world, float dt) {
             }
 
             if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-                Vector2D displacement = anchor - mousePos;
+                // Launch from the CLAMPED band position (birdPos), not the raw mouse position:
+                // dragging past maxRadius must not grant extra impulse, and the preview
+                // already simulates from birdPos - so this keeps dots and flight identical.
+                Vector2D displacement = anchor - birdPos;
                 Vector2D launchVel = displacement * launchForceScalar;
 
                 // the game layer owns the spawned bird (tracking, rendering, culling);
@@ -88,7 +91,8 @@ void Slingshot::Update(PhysicsWorld& world, float dt) {
                 }
                 Vector2D vel = activeBirdBody->getVelocity();
                 float speedSquared = vel.x * vel.x + vel.y * vel.y;
-                if (speedSquared < 10.0f && cooldownTimer > 1.5f) {
+                // essentially stopped (below ~20 px/s) at least 1.5s after launch -> turn over
+                if (speedSquared < 400.0f && cooldownTimer > 1.5f) {
                     birdStopped = true;
                 }
             }

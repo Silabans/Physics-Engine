@@ -21,6 +21,7 @@ private:
 
     bool levelWon = false;
     bool levelLost = false;
+    float graceTimer = 1.5f; // settling window after spawn/restart: no damage is dealt while it lasts
 
     void ProcessDamage(); // applies damage from the world's collision events
 

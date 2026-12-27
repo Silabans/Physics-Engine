@@ -3,11 +3,13 @@
 #include <vector>
 
 // One collision contact processed during a Step, reported to the game layer so it can
-// apply damage (the summed impulse magnitude is the "hit strength")
+// apply damage. Events are consolidated to one per body pair per Step by PhysicsWorld.
 struct CollisionEvent {
     RigidBody* a;
     RigidBody* b;
-    float impulse;
+    float impulse;      // summed normal impulse magnitude for the contact ("hit strength")
+    float impactSpeed;  // closing speed at the contact (px/s) - lets the game layer apply
+                        // speed-based rules (e.g. pigs die from hard falls regardless of mass)
 };
 
 // Static dispatcher + impulse resolvers for every shape-pair combination.

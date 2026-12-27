@@ -26,6 +26,9 @@ Game::Game()
 void Game::Update(float dt) {
     if (!isRunning) return;
 
+    // settle window: freshly spawned towers get time to come to rest before damage exists
+    if (graceTimer > 0.0f) graceTimer -= dt;
+
     // cull escaped bodies BEFORE the slingshot/physics run, so destruction flags are
     // set while every raw pointer (e.g. the slingshot's active bird) is still valid
     ScanAndRemove();
@@ -232,34 +235,58 @@ void Game::ScanAndRemove() {
 
 
 // Applies damage from the collision events generated during the last Step.
-// Resting-contact noise (small gravity-level impulses) is filtered out so stacks
-// cannot grind each other down while sitting still.
+// Events arrive consolidated per body pair (see PhysicsWorld::Step) so solver iterations
+// do not multiply damage, and resting-contact noise is filtered out by the threshold.
 void Game::ProcessDamage() {
-    const float IMPULSE_THRESHOLD = 400.0f;   // ignore resting-contact noise
-    const float DAMAGE_PER_IMPULSE = 0.06f;   // tune: a solid bird hit deals ~15-20 damage
+    if (graceTimer > 0.0f) return; // level is still settling from spawn/restart - nothing can be damaged
+
+    const float IMPULSE_THRESHOLD = 500.0f;    // ignore settling/resting-contact noise
+    const float DAMAGE_PER_IMPULSE = 0.06f;
+    const float PIG_DAMAGE_MULTIPLIER = 2.0f;  // pigs are fragile
+    const float PIG_INSTAKILL_SPEED = 350.0f;  // any hit/fall closing faster than this kills a pig
+                                               // outright, no matter the masses (~70px+ fall)
 
     for (const CollisionEvent& ev : world.GetCollisionEvents()) {
-        if (ev.impulse <= IMPULSE_THRESHOLD) continue;
-        float damage = (ev.impulse - IMPULSE_THRESHOLD) * DAMAGE_PER_IMPULSE;
-
-        auto damageList = [&](std::vector<GameObject>& list) {
-            for (size_t i = 0; i < list.size(); ) {
-                GameObject& object = list[i];
-                if (object.body == ev.a || object.body == ev.b) {
-                    object.health -= damage;
-                    if (object.health <= 0.0f) {
-                        world.DestroyBody(object.body); // deferred; erased from the world post-Step
-                        list.erase(list.begin() + i);
-                        continue; // re-check the same index (next object shifted into it)
+        // --- pigs: instant death on a hard enough hit or fall, otherwise chip damage ---
+        for (size_t i = 0; i < pigs.size(); ) {
+            GameObject& pig = pigs[i];
+            if (pig.body == ev.a || pig.body == ev.b) {
+                if (ev.impactSpeed >= PIG_INSTAKILL_SPEED) {
+                    world.DestroyBody(pig.body);
+                    pigs.erase(pigs.begin() + i);
+                    continue;
+                }
+                if (ev.impulse > IMPULSE_THRESHOLD) {
+                    pig.health -= (ev.impulse - IMPULSE_THRESHOLD) * DAMAGE_PER_IMPULSE * PIG_DAMAGE_MULTIPLIER;
+                    if (pig.health <= 0.0f) {
+                        world.DestroyBody(pig.body);
+                        pigs.erase(pigs.begin() + i);
+                        continue;
                     }
                 }
-                ++i;
             }
-        };
+            ++i;
+        }
 
-        damageList(pigs);
-        damageList(structures);
-        damageList(birds);
+        // --- structures: impulse damage only ---
+        for (size_t i = 0; i < structures.size(); ) {
+            GameObject& structure = structures[i];
+            if (structure.body == ev.a || structure.body == ev.b) {
+                if (ev.impulse > IMPULSE_THRESHOLD) {
+                    structure.health -= (ev.impulse - IMPULSE_THRESHOLD) * DAMAGE_PER_IMPULSE;
+                    if (structure.health <= 0.0f) {
+                        world.DestroyBody(structure.body); // deferred; erased from the world post-Step
+                        structures.erase(structures.begin() + i);
+                        continue;
+                    }
+                }
+            }
+            ++i;
+        }
+
+        // NOTE: birds deliberately take NO impact damage - Angry-Birds style, they roll and
+        // tumble for a few seconds after landing, causing extra destruction, and only
+        // disappear when the slingshot retires them at the end of the turn.
     }
 
     // win: at least one pig spawned and every pig is now gone
@@ -273,11 +300,13 @@ void Game::BuildLevel1() {
     // ground (zero mass => immovable; position matches Game::DrawGround)
     world.CreateBox({400.0f, 500.0f}, {0.0f, 0.0f}, 800.0f, 40.0f, 0.0f, 0.0f);
 
-    SpawnStructures({550.0f, 420.0f}, 120.0f, 20.0f, BROWN); // left vertical plank
-    SpawnStructures({650.0f, 420.0f}, 120.0f, 20.0f, BROWN); // right vertical plank
-    SpawnStructures({600.0f, 350.0f}, 20.0f, 140.0f, BROWN); // horizontal beam resting on the planks
-    SpawnPig({600.0f, 465.0f}); // pig between the planks
-    SpawnPig({600.0f, 325.0f}); // pig on top of the beam
+    // NOTE: pieces spawn a few px ABOVE their resting spots and drop into place -
+    // exact-touch spawns are knife-edged and can produce huge settling impulses.
+    SpawnStructures({550.0f, 417.0f}, 120.0f, 20.0f, BROWN); // left vertical plank
+    SpawnStructures({650.0f, 417.0f}, 120.0f, 20.0f, BROWN); // right vertical plank
+    SpawnStructures({600.0f, 344.0f}, 20.0f, 140.0f, BROWN); // horizontal beam (drops onto the planks)
+    SpawnPig({600.0f, 462.0f}); // pig between the planks
+    SpawnPig({600.0f, 316.0f}); // pig on top of the beam
 }
 
 // Full level restart (bound to the R key): wipes the world and rebuilds Level 1
@@ -293,6 +322,7 @@ void Game::Reset() {
     levelLost = false;
     remainingBirds = 3;
     pigsSpawned = false;
+    graceTimer = 2.0f;
 
     slingshot.Reset();
     BuildLevel1();

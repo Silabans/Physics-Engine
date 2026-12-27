@@ -54,6 +54,14 @@ void PhysicsWorld::Step(float dt, int fps) {
         }
     }
 
+    // integrate forces into velocities BEFORE solving, so the solver sees this step's
+    // gravity. Writing gravity after the solve (the old order) left every resting body
+    // carrying ~9px/s of unwritten gravity into the next solve - the source of the
+    // contact micro-jitter that kept towers creeping and stopped them from ever sleeping.
+    for (auto& body : m_bodies) {
+        body->calculate_velocity(dt);
+    }
+
     // Pairwise collision resolution.
     // Brute force with a bounding-radius early-out: correct for MVP body counts (< 100) and,
     // unlike the point-based QuadTree query used previously, it cannot miss long bodies.
@@ -78,9 +86,31 @@ void PhysicsWorld::Step(float dt, int fps) {
         }
     }
 
-    // integrate forces into velocities, then velocities into positions
+    // Consolidate events: one entry per body pair per Step, with the summed impulse and the
+    // maximum closing speed. The solver runs 10 iterations, so without this the same contact
+    // would be reported ~10 times and massively inflate the game layer's damage.
+    if (!m_collisionEvents.empty()) {
+        std::vector<CollisionEvent> consolidated;
+        consolidated.reserve(m_collisionEvents.size());
+
+        for (const CollisionEvent& ev : m_collisionEvents) {
+            bool merged = false;
+            for (CollisionEvent& out : consolidated) {
+                if ((out.a == ev.a && out.b == ev.b) || (out.a == ev.b && out.b == ev.a)) {
+                    out.impulse += ev.impulse;
+                    out.impactSpeed = std::max(out.impactSpeed, ev.impactSpeed);
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) consolidated.push_back(ev);
+        }
+
+        m_collisionEvents.swap(consolidated);
+    }
+
+    // integrate the (now solved) velocities into positions
     for (auto& body : m_bodies) {
-        body->calculate_velocity(dt);
         body->integrate_pos(dt, fps);
         body->reset_forces();
     }
