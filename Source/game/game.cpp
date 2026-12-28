@@ -121,7 +121,7 @@ RigidBody* Game::SpawnBird(Vector2D pos, Vector2D vel) {
     bird->setRestitution(0.4f);
     bird->setFriction(0.4f);
 
-    birds.push_back(GameObject(bird, RED, 100.0f));
+    birds.push_back(GameObject(bird, RED, MaterialType::WOOD, 100.0f));
     remainingBirds--;
     return bird;
 }
@@ -156,7 +156,7 @@ void Game::SpawnPig(Vector2D pos) {
     pigsSpawned = true;
 
     float hp = radius;
-    pigs.push_back(GameObject(pig, GREEN, hp));
+    pigs.push_back(GameObject(pig, GREEN, MaterialType::WOOD, hp));
 }
 
 // Generic erase helper: the physics body is destroyed through the world (deferred),
@@ -188,23 +188,29 @@ void Game::RemoveStructures(GameObject* structure) {
 }
 
 
-void Game::SpawnStructures(Vector2D pos, float h, float w, Color color) {
-    // density-scaled mass keeps thick blocks heavier than thin ones
-    RigidBody* object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, w, h, 0.012f * w * h, 0.0f);
-    object->setRestitution(0.1f); // wood barely bounces
-    object->setFriction(0.5f);
+void Game::SpawnStructures(Vector2D pos, float h, float w, MaterialType material) {
+    const MaterialDef& def = GetMaterial(material);
 
-    float hp = w * h * 0.1f;
-    structures.push_back(GameObject(object, color, hp));
+    // density-scaled mass: heavy materials (stone) build heavier blocks than light ones (ice)
+    float mass = BASE_BLOCK_DENSITY * def.densityFactor * w * h;
+    RigidBody* object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, w, h, mass, 0.0f);
+    object->setRestitution(def.restitution);
+    object->setFriction(def.friction);
+
+    float hp = def.hpPerArea * w * h;
+    structures.push_back(GameObject(object, def.color, material, hp));
 }
 
-void Game::SpawnDebris(Vector2D pos, float h, float w, Color color) {
+void Game::SpawnDebris(Vector2D pos, float h, float w, MaterialType material) {
     // TODO: transfer momentum from the unbroken structure to its broken constituents
-    RigidBody* object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, w, h, 0.012f * w * h, 0.0f);
-    object->setRestitution(0.1f);
-    object->setFriction(0.5f);
+    const MaterialDef& def = GetMaterial(material);
 
-    debris.push_back(GameObject(object, color, w * h * 0.1f));
+    float mass = BASE_BLOCK_DENSITY * def.densityFactor * w * h;
+    RigidBody* object = world.CreateBox({pos.x, pos.y}, {0.0f, 0.0f}, w, h, mass, 0.0f);
+    object->setRestitution(def.restitution);
+    object->setFriction(def.friction);
+
+    debris.push_back(GameObject(object, def.color, material, w * h * def.hpPerArea));
 }
 
 // Cull every body that escaped the level bounds so destroyed bodies cannot accumulate forever
@@ -295,18 +301,21 @@ void Game::ProcessDamage() {
     }
 }
 
-// Hardcoded Level 1: ground + a small tower holding two pigs (positions in one place for tuning)
+// Hardcoded Level 1: a mixed-material tower (positions in one place for tuning).
+// NOTE: pieces spawn a few px ABOVE their resting spots and drop into place -
+// exact-touch spawns are knife-edged and can produce huge settling impulses.
 void Game::BuildLevel1() {
     // ground (zero mass => immovable; position matches Game::DrawGround)
     world.CreateBox({400.0f, 500.0f}, {0.0f, 0.0f}, 800.0f, 40.0f, 0.0f, 0.0f);
 
-    // NOTE: pieces spawn a few px ABOVE their resting spots and drop into place -
-    // exact-touch spawns are knife-edged and can produce huge settling impulses.
-    SpawnStructures({550.0f, 417.0f}, 120.0f, 20.0f, BROWN); // left vertical plank
-    SpawnStructures({650.0f, 417.0f}, 120.0f, 20.0f, BROWN); // right vertical plank
-    SpawnStructures({600.0f, 344.0f}, 20.0f, 140.0f, BROWN); // horizontal beam (drops onto the planks)
-    SpawnPig({600.0f, 462.0f}); // pig between the planks
-    SpawnPig({600.0f, 316.0f}); // pig on top of the beam
+    SpawnStructures({550.0f, 417.0f}, 120.0f, 20.0f, MaterialType::STONE); // stone pillars
+    SpawnStructures({650.0f, 417.0f}, 120.0f, 20.0f, MaterialType::STONE);
+    SpawnStructures({600.0f, 344.0f}, 20.0f, 140.0f, MaterialType::WOOD);  // wooden roof beam
+    SpawnStructures({600.0f, 311.0f}, 40.0f, 40.0f,  MaterialType::ICE);   // ice block riding the beam
+    SpawnStructures({720.0f, 442.0f}, 70.0f, 50.0f,  MaterialType::GLASS); // glass display case
+    SpawnPig({600.0f, 462.0f}); // pig between the stone pillars
+    SpawnPig({600.0f, 273.0f}); // pig riding the ice block
+    SpawnPig({720.0f, 389.0f}); // pig inside the glass case
 }
 
 // Full level restart (bound to the R key): wipes the world and rebuilds Level 1

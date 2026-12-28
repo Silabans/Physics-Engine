@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 #include "GameObject.hpp"
+#include "Materials.hpp"
 #include "raylib.h"
 #include "QuadTree.hpp"
 #include "Slingshot.hpp"
@@ -47,10 +48,10 @@ public:
     void SpawnPig(Vector2D pos);
     void RemovePig(GameObject* pig);
 
-    void SpawnDebris(Vector2D pos, float h, float w, Color color);
+    void SpawnDebris(Vector2D pos, float h, float w, MaterialType material);
     void RemoveDebris(GameObject* debris);
 
-    void SpawnStructures(Vector2D pos, float h, float w, Color color);
+    void SpawnStructures(Vector2D pos, float h, float w, MaterialType material);
     void RemoveStructures(GameObject* structure);
 
     void ScanAndRemove();
