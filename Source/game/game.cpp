@@ -241,14 +241,16 @@ void Game::ScanAndRemove() {
 
 
 // Applies damage from the collision events generated during the last Step.
-// Events arrive consolidated per body pair (see PhysicsWorld::Step) so solver iterations
-// do not multiply damage, and resting-contact noise is filtered out by the threshold.
+// Events arrive consolidated per body pair (see PhysicsWorld::Step). Damage keys on the
+// CLOSING SPEED of the contact, not raw impulse: impulse scales with mass, so a heavy
+// stone pillar resting on the ground would grind itself to death under an absolute
+// impulse threshold. Speed is mass-independent - toughness reads straight from hpPerArea.
 void Game::ProcessDamage() {
     if (graceTimer > 0.0f) return; // level is still settling from spawn/restart - nothing can be damaged
 
-    const float IMPULSE_THRESHOLD = 500.0f;    // ignore settling/resting-contact noise
-    const float DAMAGE_PER_IMPULSE = 0.06f;
-    const float PIG_DAMAGE_MULTIPLIER = 2.0f;  // pigs are fragile
+    const float DAMAGE_SPEED_THRESHOLD = 150.0f; // slower impacts are settling/rest noise, not hits
+    const float DAMAGE_PER_SPEED = 0.15f;        // structures: hp lost per px/s beyond the threshold
+    const float PIG_DAMAGE_PER_SPEED = 0.12f;    // pigs are fragile (insta-die at PIG_INSTAKILL_SPEED)
     const float PIG_INSTAKILL_SPEED = 350.0f;  // any hit/fall closing faster than this kills a pig
                                                // outright, no matter the masses (~70px+ fall)
 
@@ -262,8 +264,8 @@ void Game::ProcessDamage() {
                     pigs.erase(pigs.begin() + i);
                     continue;
                 }
-                if (ev.impulse > IMPULSE_THRESHOLD) {
-                    pig.health -= (ev.impulse - IMPULSE_THRESHOLD) * DAMAGE_PER_IMPULSE * PIG_DAMAGE_MULTIPLIER;
+                if (ev.impactSpeed > DAMAGE_SPEED_THRESHOLD) {
+                    pig.health -= (ev.impactSpeed - DAMAGE_SPEED_THRESHOLD) * PIG_DAMAGE_PER_SPEED;
                     if (pig.health <= 0.0f) {
                         world.DestroyBody(pig.body);
                         pigs.erase(pigs.begin() + i);
@@ -278,8 +280,8 @@ void Game::ProcessDamage() {
         for (size_t i = 0; i < structures.size(); ) {
             GameObject& structure = structures[i];
             if (structure.body == ev.a || structure.body == ev.b) {
-                if (ev.impulse > IMPULSE_THRESHOLD) {
-                    structure.health -= (ev.impulse - IMPULSE_THRESHOLD) * DAMAGE_PER_IMPULSE;
+                if (ev.impactSpeed > DAMAGE_SPEED_THRESHOLD) {
+                    structure.health -= (ev.impactSpeed - DAMAGE_SPEED_THRESHOLD) * DAMAGE_PER_SPEED;
                     if (structure.health <= 0.0f) {
                         world.DestroyBody(structure.body); // deferred; erased from the world post-Step
                         structures.erase(structures.begin() + i);
